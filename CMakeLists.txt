@@ -39,7 +39,7 @@ if(DACOVIEWER_WITH_DACOEXEC AND (BUILD_TESTING OR EMSCRIPTEN OR PROJECT_IS_TOP_L
   set(vectors two.zip wide.zip signed.zip unsigned.zip sample.tar override.tar wrapped.tgz wrapped.tbz
               folder.zip empty.tar alpha.png animation.png interlace.gif background.gif power.xz
               reset.lzma2 compressed.zst compressed.br variable.flac legacy.7z separate.7z
-              link.tar global.tar encrypted-method.7z dictionary.7z
+              link.tar global.tar large.png mixed.tif encrypted-method.7z dictionary.7z
               sample.qoi mixed.qoi tiles.tif palette.png key.png gray.png split.png adam.png sample.gif sample.tif wide.tif packed.tif flate.tif
               sample.zst sample.lzma raw1 raw2 sample.xz delta.xz unchecked.xz sample.br sample.flac sample.7z stereo.flac prefix.7z copy.7z dispose.gif frames.zst streams.xz)
   foreach(name IN LISTS vectors)

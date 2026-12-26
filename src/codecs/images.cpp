@@ -9,6 +9,14 @@ namespace {
 using namespace dacoexec;
 using std::to_string;
 constexpr size_t rasterCap = 16u << 20;
+void describe(Analysis &a, image::layout layout)
+{
+    a.width = layout.width_;
+    a.height = layout.height_;
+    constexpr const char *names[] = { "Gray", "Gray + alpha", "RGB", "RGBA", "Indexed" };
+    a.description += to_string(a.width) + " × " + to_string(a.height) + " · "
+            + names[unsigned(layout.order_)] + " " + to_string(layout.depth_) + " bit";
+}
 void preview(Analysis &a, image::layout layout, Wire pixels,
              std::span<const image::rgba8> palette = { },
              std::optional<png::transparent_sample> key = { })
@@ -19,8 +27,6 @@ void preview(Analysis &a, image::layout layout, Wire pixels,
     auto count = image::channels(layout.order_);
     auto bits = layout.depth_;
     auto stride = measured.value_if()->stride_;
-    a.width = layout.width_;
-    a.height = layout.height_;
     auto dimension = std::max(a.width, a.height);
     auto scale = [dimension](unsigned v) {
         return std::max(1u, v * std::min(dimension, 112u) / dimension);
@@ -28,9 +34,6 @@ void preview(Analysis &a, image::layout layout, Wire pixels,
     a.thumbWidth = scale(a.width);
     a.thumbHeight = scale(a.height);
     a.thumbnail.resize(a.thumbWidth * a.thumbHeight * 4);
-    constexpr const char *names[] = { "Gray", "Gray + alpha", "RGB", "RGBA", "Indexed" };
-    a.description += to_string(a.width) + " × " + to_string(a.height) + " · "
-            + names[unsigned(layout.order_)] + " " + to_string(bits) + " bit";
     for (unsigned y = 0; y < a.thumbHeight; ++y) {
         auto row = pixels.subspan((y * a.height / a.thumbHeight) * stride);
         for (unsigned x = 0; x < a.thumbWidth; ++x) {
@@ -75,10 +78,12 @@ void qoiImage(Source &source, Inspection &s)
 {
     auto &a = s.a;
     qoi::limits caps{ { }, s.limits.input, s.limits.output };
-    auto header = qoi::inspect(s.bytes, caps);
+    auto header = qoi::inspect(s.bytes);
     if (!s.check(header))
         return;
     auto layout = header.value_if()->layout_;
+    a.description = "No checksum · ";
+    describe(a, layout);
     s.field("QOI header", 0, 14);
     s.field("Colorspace", 13, 1, s.number(13, 1));
     size_t i = 14;
@@ -113,14 +118,15 @@ void qoiImage(Source &source, Inspection &s)
                 s.field("Trailing data", i + 8, s.bytes.size() - i - 8);
         }
     }
+    if (!s.active())
+        return;
+    if (extent > caps.max_output_bytes_)
+        return a.fail(Status::Limit, "QOI raster limit");
     qoi::decoder decoder;
     if (!s.check(decoder.reset(caps)))
         return;
     raster(source, s, decoder);
     a.verified = 0;
-    a.description = "No checksum";
-    if (a.status == Status::Complete)
-        a.description += " · ";
     if (a.status == Status::Complete)
         preview(a, layout, a.preview);
 }
@@ -128,9 +134,10 @@ void pngImage(Source &source, Inspection &s)
 {
     auto &a = s.a;
     png::limits caps{ { }, s.limits.input, s.limits.output, s.limits.metadata, 65536, rasterCap };
-    auto header = png::inspect(s.bytes, caps);
+    auto header = png::inspect(s.bytes);
     if (!s.check(header))
         return;
+    describe(a, header.value_if()->layout_);
     s.field("PNG signature", 0, 8);
     std::vector<Range> segments;
     Offset parent = 0;
@@ -180,6 +187,11 @@ void pngImage(Source &source, Inspection &s)
         }
         at += 12 + size_t(length);
     }
+    if (!s.active())
+        return;
+    if (header.value_if()->pixel_bytes_ > caps.max_output_bytes_
+        || header.value_if()->workspace_bytes_ > caps.max_workspace_bytes_)
+        return a.fail(Status::Limit, "PNG raster or workspace limit");
     auto decoder = std::make_unique<png::decoder>();
     Bytes scratch(header.value_if()->workspace_bytes_);
     if (!s.check(decoder->reset(caps, scratch)))
@@ -195,6 +207,10 @@ void gifFields(Inspection &s, size_t at, size_t end, Offset id)
 {
     while (at < end && s.active()) {
         auto marker = s.number(at, 1);
+        if (marker == 0x3b) {
+            s.field("Trailer", at, 1);
+            return;
+        }
         if (marker == 0x21 && at + 2 <= end) {
             auto label = s.number(at + 1, 1);
             s.field(label == 0xf9 ? "Graphic control" : "Extension", at, 2, label, id);
@@ -231,20 +247,26 @@ void gifImage(Inspection &s)
     gif::limits caps{
         { }, s.limits.input, s.limits.output, s.limits.metadata, 2 * rasterCap, 10000
     };
-    auto header = gif::inspect(s.bytes, caps);
+    auto header = gif::inspect(s.bytes);
     if (!s.check(header))
         return;
     auto screen = *header.value_if();
-    if (screen.canvas_bytes_ > rasterCap)
-        return a.fail(Status::Limit, "GIF canvas limit");
+    s.field("Logical screen", 0, 13);
+    s.field("Global palette", 13, screen.palette_size_ * 3u, screen.palette_size_);
+    image::layout layout{ screen.width_, screen.height_, image::order::rgba };
+    describe(a, layout);
+    Offset previousEnd = 13 + screen.palette_size_ * 3u;
+    if (screen.canvas_bytes_ > rasterCap || screen.canvas_bytes_ > caps.max_output_bytes_) {
+        gifFields(s, size_t(previousEnd), s.bytes.size(), 0);
+        if (s.active())
+            a.fail(Status::Limit, "GIF canvas limit");
+        return;
+    }
     auto decoder = std::make_unique<gif::decoder>();
     Bytes canvas(screen.canvas_bytes_), previous(canvas.size()), output(65536);
     if (!s.check(decoder->reset(caps, canvas, previous)))
         return;
-    s.field("Logical screen", 0, 13);
-    s.field("Global palette", 13, screen.palette_size_ * 3u, screen.palette_size_);
     auto pending = Wire(s.bytes);
-    Offset previousEnd = 13 + screen.palette_size_ * 3u;
     unsigned ordinal = 0;
     while (s.active()) {
         auto result = decoder->step(pending, true, output, s.limits.quota);
@@ -278,8 +300,8 @@ void gifImage(Inspection &s)
         previousEnd = p.input_bytes_;
         if (ordinal == std::max(1u, s.limits.unit)) {
             a.unit = ordinal;
-            a.description = "Frame " + to_string(ordinal) + " · ";
-            preview(a, { screen.width_, screen.height_, image::order::rgba }, canvas);
+            a.description = "Frame " + to_string(ordinal) + " · " + a.description;
+            preview(a, layout, canvas);
             s.publish(canvas);
         }
     }
@@ -334,7 +356,13 @@ void tiffImage(Inspection &s)
                        s.limits.metadata,
                        s.limits.output,
                        rasterCap };
-    if (!s.check(index->reset(a.size, caps)))
+    // The index computes sizes without allocating a raster. Apply the
+    // display budget only to the page the user asks us to decode.
+    auto indexCaps = caps;
+    indexCaps.max_output_bytes_ = UINT64_MAX;
+    indexCaps.max_expanded_bytes_ = UINT64_MAX;
+    indexCaps.max_workspace_bytes_ = SIZE_MAX;
+    if (!s.check(index->reset(a.size, indexCaps)))
         return;
     bool big = s.number(0, 1) == 'M';
     bool wide = s.number(2, 2, big) == 43;
@@ -374,15 +402,20 @@ void tiffImage(Inspection &s)
     if (!selected)
         return a.fail(Status::Invalid, "Page unavailable");
     a.unit = selected->index() + 1;
+    auto method = selected->info().compression_;
+    bool checked = method == tiff::compression::deflate || method == tiff::compression::old_deflate;
+    a.description = "Page " + to_string(a.unit)
+            + (checked ? " · DEFLATE band checks only · " : " · No payload checksum · ");
+    describe(a, selected->info().layout_);
+    if (selected->pixel_bytes() > caps.max_output_bytes_)
+        return a.fail(Status::Limit, "TIFF raster limit");
+    if (selected->workspace_size() > caps.max_workspace_bytes_)
+        return a.fail(Status::Limit, "TIFF workspace limit");
     auto decoder = std::make_unique<tiff::decoder>();
     Bytes scratch(selected->workspace_size());
     if (!s.check(decoder->reset(*selected, caps, scratch)))
         return;
     s.selected(*decoder);
-    auto method = selected->info().compression_;
-    bool checked = method == tiff::compression::deflate || method == tiff::compression::old_deflate;
-    a.description = "Page " + to_string(a.unit)
-            + (checked ? " · DEFLATE band checks only · " : " · No payload checksum · ");
     if (a.status == Status::Complete)
         preview(a, selected->info().layout_, a.preview);
 }

@@ -967,3 +967,79 @@ TEST_CASE("Seekable inspectors use bounded reads beyond four GiB")
         CHECK(analyze(source, format, l).status == Status::Limit);
     }
 }
+TEST_CASE("Raster limits preserve image headers and wire structure")
+{
+    auto check = [](const Analysis &a) {
+        INFO(a.diagnostic);
+        CHECK(a.status == Status::Limit);
+        CHECK(a.delivered == 0);
+        CHECK(a.verified == 0);
+        CHECK(a.preview.empty());
+        CHECK(a.thumbnail.empty());
+        CHECK(a.width == 4096);
+        CHECK(a.height == 2160);
+        CHECK(a.description.find("4096 × 2160") != std::string::npos);
+    };
+    auto png = inspectBytes(vectorBytes("large.png"));
+    check(png);
+    CHECK(fieldAt(png, "Width", 16, 4).value == 4096);
+    CHECK(fieldAt(png, "Height", 20, 4).value == 2160);
+    CHECK(fieldAt(png, "IEND", png.size - 12, 12).kind == Kind::Scope);
+    auto gif = vectorBytes("sample.gif");
+    gif[6] = Byte{ 0 };
+    gif[7] = Byte{ 16 };
+    gif[8] = Byte{ 112 };
+    gif[9] = Byte{ 8 };
+    auto screen = inspectBytes(gif);
+    check(screen);
+    CHECK(fieldAt(screen, "Logical screen", 0, 13).kind == Kind::Field);
+    CHECK(fieldAt(screen, "Trailer", gif.size() - 1, 1).kind == Kind::Field);
+    CHECK(std::ranges::count(screen.nodes, "Image descriptor", &Node::label) == 2);
+    auto qoi = vectorBytes("sample.qoi");
+    qoi.resize(14);
+    qoi[6] = Byte{ 16 };
+    qoi[7] = Byte{ 0 };
+    qoi[10] = Byte{ 8 };
+    qoi[11] = Byte{ 112 };
+    // An opaque black image encoded as runs of at most 62 pixels.
+    constexpr auto pixels = 4096 * 2160;
+    qoi.insert(qoi.end(), pixels / 62, Byte{ 0xfd });
+    if (pixels % 62)
+        qoi.push_back(Byte(0xc0 + pixels % 62 - 1));
+    qoi.insert(qoi.end(), 7, Byte{ 0 });
+    qoi.push_back(Byte{ 1 });
+    Limits l;
+    l.records = 16;
+    auto runs = inspectBytes(qoi, Format::Qoi, l);
+    check(runs);
+    CHECK(fieldAt(runs, "QOI header", 0, 14).kind == Kind::Field);
+    CHECK(fieldAt(runs, "Run", 14, 1).output == Range{ 0, 62 * 3 });
+    CHECK(runs.nodes.size() <= l.records);
+}
+TEST_CASE("TIFF indexes oversized pages and applies raster and scratch limits on selection")
+{
+    for (unsigned unit : { 1u, 2u, 3u }) {
+        Limits l;
+        l.unit = unit;
+        auto a = inspectBytes(vectorBytes("mixed.tif"), Format::Tiff, l);
+        CAPTURE(unit, a.status, a.diagnostic, a.description);
+        REQUIRE(a.unit == unit);
+        CHECK(std::ranges::count(a.nodes, Kind::Unit, &Node::kind) == 3);
+        if (unit == 1) {
+            REQUIRE(a.status == Status::Complete);
+            CHECK(a.verified == 6);
+            CHECK(a.thumbnail.size() == 8);
+            CHECK(a.preview
+                  == Bytes{ Byte{ 255 }, Byte{ 0 }, Byte{ 0 }, Byte{ 255 }, Byte{ 0 }, Byte{ 0 } });
+        } else {
+            CHECK(a.status == Status::Limit);
+            CHECK(a.width == (unit == 2 ? 4096 : 3000));
+            CHECK(a.height == (unit == 2 ? 1440 : 1100));
+            CHECK(a.diagnostic.find(unit == 2 ? "raster" : "workspace") != std::string::npos);
+            CHECK(a.delivered == 0);
+            CHECK(a.verified == 0);
+            CHECK(a.preview.empty());
+            CHECK(a.thumbnail.empty());
+        }
+    }
+}

@@ -122,6 +122,12 @@ def generate():
     # adds (+2,+3,+5), RUN repeats that pixel three times, INDEX recalls 12.
     Path('mixed.qoi').write_bytes(b'qoif' + struct.pack('>IIBB', 7, 1, 4, 0)
         + bytes.fromhex('ff0a141e28 76 a37a c2 0c') + bytes(7) + b'\1')
+    Path('large.png').write_bytes(b'\x89PNG\r\n\x1a\n' +
+        chunk(b'IHDR', struct.pack('>IIBBBBB', 4096, 2160, 8, 2, 0, 0, 0)) +
+        chunk(b'IDAT', zlib.compress(bytes(2160 * (1 + 3 * 4096)))) + chunk(b'IEND', b''))
+    Path('mixed.tif').write_bytes(tool('magick', '-size', '2x1', 'xc:red', '-size', '4096x1440',
+        'xc:black', '-size', '3000x1100', 'xc:black', '-depth', '8', '-type', 'TrueColor',
+        '-define', 'tiff:rows-per-strip=2160', '-compress', 'Zip', 'tiff:-'))
     Path('sample.gif').write_bytes(tool('magick', '-size', '2x1', 'xc:red', 'xc:lime', 'gif:-'))
     Path('sample.tif').write_bytes(tool('magick', '-size', '2x1', 'xc:red', 'xc:lime', '-depth', '8', '-type', 'TrueColor', '-compress', 'None', 'tiff:-'))
     for dest, compression in [('wide.tif', 'LZW'), ('packed.tif', 'RLE'), ('flate.tif', 'Zip')]:
