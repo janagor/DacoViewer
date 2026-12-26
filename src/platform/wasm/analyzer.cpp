@@ -1,4 +1,5 @@
 #include "protocol.h"
+#include "budgets.h"
 #include <dacoviewer/analysis.h>
 #include <emscripten.h>
 #include <emscripten/stack.h>
@@ -60,20 +61,16 @@ EMSCRIPTEN_KEEPALIVE int inspect(unsigned format)
     if (!input || format > unsigned(Format::Gzip))
         return -1;
     stackSample = 0;
-    Limits limits;
+    auto limits = browserLimits();
     limits.detailFrom = detail;
-    limits.input = 16 << 20;
-    limits.output = 32 << 20;
-    limits.preview = 256 << 10;
-    limits.records = 4096;
-    limits.metadata = 2 << 20;
     current = std::make_unique<Analysis>(
             analyze(*input, Format(format), limits, StopToken{ cancelled }));
     return int(current->status);
 }
 EMSCRIPTEN_KEEPALIVE int openLocal(double size, unsigned format, double at)
 {
-    if (!(size >= 0 && size <= 9007199254740991.0 && at >= 0 && at <= size))
+    if (!(size >= 0 && size <= 9007199254740991.0 && at >= 0 && at <= size
+          && at < double(browserLimits().input)))
         return -1;
     detail = Offset(at);
     input = std::make_unique<Blob>(Offset(size));

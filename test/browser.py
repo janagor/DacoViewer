@@ -168,6 +168,40 @@ def check_selection(page, selected):
     raise AssertionError(("Qt packet highlights", matches, selected))
 
 
+def replay_bounds(page):
+    # A 17 MiB file is pageable beyond the 16 MiB analysis limit. Replaying a
+    # padded decimal within the cap replaces the session, while an offset at
+    # the cap must leave the inspection intact.
+    page.evaluate("resetReport()")
+    with page.expect_file_chooser(timeout=5000) as pending:
+        page.mouse.click(204, 30, delay=70)
+    pending.value.element.evaluate("""element => {
+        const transfer = new DataTransfer();
+        transfer.items.add(new File([new Uint8Array(17 << 20)], "large"));
+        element.files = transfer.files;
+        element.dispatchEvent(new Event('change', {bubbles:true}));
+    }""")
+    page.wait_for_function("report.done")
+    page.wait_for_timeout(300)
+
+    def replay(offset):
+        page.mouse.click(1040, 130)
+        page.keyboard.press("Control+a")
+        page.keyboard.type(offset)
+        page.evaluate("resetReport()")
+        page.mouse.click(1220, 130, delay=70)
+
+    previous = page.evaluate("bridge.id")
+    replay("08")
+    page.wait_for_function("report.done", timeout=5000)
+    current = page.evaluate("bridge.id")
+    assert current != previous
+    page.wait_for_timeout(300)
+    replay("16777216")
+    page.wait_for_timeout(500)
+    assert page.evaluate("bridge.id") == current
+
+
 def faults(browser, url):
     page = browser.new_page(viewport={"width": 1400, "height": 920})
     page.add_init_script(monitor)
@@ -249,6 +283,7 @@ def run(engine, url):
     check_selection(page, False)
     page.mouse.click(520, 880)
     check_selection(page, True)
+    replay_bounds(page)
     page.keyboard.press("Tab")
     page.set_viewport_size({"width": 1200, "height": 800})
     generation = 0

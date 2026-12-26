@@ -1,4 +1,7 @@
 #include "controller.h"
+#ifdef __EMSCRIPTEN__
+#  include "budgets.h"
+#endif
 #include <QFileInfo>
 #include <algorithm>
 namespace dacoviewer {
@@ -51,6 +54,8 @@ void Controller::inspectCandidate(int index)
 }
 void Controller::large(bool enabled, int mode)
 {
+    if (browser())
+        return;
     m_limits.input = enabled ? 512ULL << 20 : 32ULL << 20;
     m_limits.output = enabled ? 512ULL << 20 : 64ULL << 20;
     reopen(mode);
@@ -104,6 +109,7 @@ Controller::Controller()
             m_worker.page(generation, at);
     });
 #ifdef __EMSCRIPTEN__
+    m_limits = browserLimits();
     m_worker.notify = [this] { poll(); };
     m_available = false;
     m_message = "Starting analysis worker…";
@@ -291,12 +297,22 @@ void Controller::choose(QString id)
         emit scroll(m_input.reveal(node->bits.begin / 8),
                     node->output.length() ? m_output.reveal(node->output.begin) : -1);
 }
+namespace {
+std::optional<Offset> parseOffset(QStringView text)
+{
+    text = text.trimmed();
+    const auto hex = text.startsWith(u"0x", Qt::CaseInsensitive);
+    bool ok = false;
+    auto value = text.toULongLong(&ok, hex ? 16 : 10);
+    if (!ok)
+        return { };
+    return value;
+}
+} // namespace
 void Controller::seek(QString offset)
 {
-    bool ok = false;
-    auto at = offset.toULongLong(&ok, 0);
-    if (ok)
-        emit scroll(m_input.reveal(at), -1);
+    if (auto at = parseOffset(offset))
+        emit scroll(m_input.reveal(*at), -1);
 }
 bool Controller::failed() const
 {
@@ -380,14 +396,13 @@ QString Controller::detail() const
 } // namespace dacoviewer
 void dacoviewer::Controller::replay(QString offset)
 {
-    bool ok = false;
-    auto at = offset.toULongLong(&ok, 0);
-    if (!ok || !m_snapshot || at >= m_snapshot->size || at >= m_limits.input)
+    const auto at = parseOffset(offset);
+    if (!at || !m_snapshot || *at >= m_snapshot->size || *at >= m_limits.input)
         return;
     auto format = m_snapshot->format;
     auto generation = m_generation;
     auto limits = m_limits;
-    limits.detailFrom = at;
+    limits.detailFrom = *at;
     clear();
     m_busy = true;
     m_message = "Replaying from stream start…";

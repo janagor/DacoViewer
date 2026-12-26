@@ -109,6 +109,23 @@ int main(int argc, char **argv)
         if (!controller.detail().contains("Verified"))
             return 9;
     }
+    QSignalSpy scroll(&controller, &Controller::scroll);
+    for (auto offset : { "08", "016", "0x10", "0X08" })
+        controller.seek(offset);
+    if (scroll.size() != 4 || scroll.at(0).at(0).toInt() != 1 || scroll.at(1).at(0).toInt() != 2
+        || scroll.at(2).at(0).toInt() != 2 || scroll.at(3).at(0).toInt() != 1)
+        return 28;
+    for (auto offset : { "010", "08", "0xa" }) {
+        controller.replay(offset);
+        if (!controller.busy())
+            return 29;
+        while (controller.busy())
+            if (!change.wait(3000))
+                return 30;
+        controller.hit(false, 1, 0);
+        if (controller.detail().contains("Tag") != (QString(offset) == "08"))
+            return 31;
+    }
     if (!file.open(QIODevice::WriteOnly) || !file.resize(1LL << 33))
         return 10;
     file.close();
@@ -116,6 +133,10 @@ int main(int argc, char **argv)
     while (controller.busy())
         if (!change.wait(3000))
             return 11;
+    controller.choose("1");
+    controller.replay("33554432");
+    if (controller.busy() || controller.selectedId() != "1")
+        return 32;
     controller.seek("8589934591");
     if (!controller.summary().contains("Raw"))
         return 12;
