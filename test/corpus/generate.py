@@ -71,6 +71,10 @@ def generate():
         chunk(b'IDAT', z[:1]) + chunk(b'IDAT', z[1:]) + chunk(b'IEND', b''))
     Path('sample.qoi').write_bytes(b'qoif' + struct.pack('>IIBB', 2, 1, 3, 0)
         + b'\xfe' + pixels[:3] + b'\xfe' + pixels[3:] + bytes(7) + b'\1')
+    # RGBA (10,20,30,40) hashes to 12. DIFF adds (+1,-1,0), LUMA
+    # adds (+2,+3,+5), RUN repeats that pixel three times, INDEX recalls 12.
+    Path('mixed.qoi').write_bytes(b'qoif' + struct.pack('>IIBB', 7, 1, 4, 0)
+        + bytes.fromhex('ff0a141e28 76 a37a c2 0c') + bytes(7) + b'\1')
     Path('sample.gif').write_bytes(tool('magick', '-size', '2x1', 'xc:red', 'xc:lime', 'gif:-'))
     Path('sample.tif').write_bytes(tool('magick', '-size', '2x1', 'xc:red', 'xc:lime', '-depth', '8', '-type', 'TrueColor', '-compress', 'None', 'tiff:-'))
     for dest, compression in [('wide.tif', 'LZW'), ('packed.tif', 'RLE'), ('flate.tif', 'Zip')]:

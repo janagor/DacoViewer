@@ -547,3 +547,41 @@ TEST_CASE("TIFF verification covers only completed DEFLATE bands")
         CHECK(other.description.find("No payload checksum") != std::string::npos);
     }
 }
+TEST_CASE("Mixed QOI opcodes link exact samples and reject malformed packets")
+{
+    auto bytes = vectorBytes("mixed.qoi");
+    Memory source(bytes);
+    auto a = analyze(source);
+    INFO(a.diagnostic);
+    REQUIRE(a.status == Status::Complete);
+    Bytes expected;
+    for (auto pixel :
+         { 0x0a141e28, 0x0b131e28, 0x0d162328, 0x0d162328, 0x0d162328, 0x0d162328, 0x0a141e28 })
+        for (auto shift : { 24, 16, 8, 0 })
+            expected.push_back(Byte((pixel >> shift) & 255));
+    CHECK(a.preview == expected);
+    CHECK(a.thumbnail == expected);
+    CHECK(fieldAt(a, "RGBA", 14, 5).output == Range{ 0, 4 });
+    CHECK(fieldAt(a, "Diff", 19, 1).output == Range{ 4, 8 });
+    CHECK(fieldAt(a, "Luma", 20, 2).output == Range{ 8, 12 });
+    auto &run = fieldAt(a, "Run", 22, 1);
+    CHECK(run.mapping == Mapping::Exact);
+    CHECK(run.output == Range{ 12, 24 });
+    CHECK(fieldAt(a, "Index", 23, 1).output == Range{ 24, 28 });
+    CHECK(fieldAt(a, "End marker", 24, 8).kind == Kind::Field);
+    for (auto at : { 7u, 22u, 24u, 31u }) {
+        auto bad = bytes;
+        bad[at] = at == 7 ? Byte{ 0 } : at == 22 ? Byte{ 0xc4 } : Byte{ 2 };
+        Memory invalid(bad);
+        auto result = analyze(invalid);
+        CAPTURE(at, result.diagnostic);
+        CHECK(result.status != Status::Complete);
+        CHECK(result.verified == 0);
+        CHECK(result.delivered <= expected.size());
+        for (const auto &node : result.nodes)
+            CHECK(node.output.end <= expected.size());
+    }
+    bytes.resize(17);
+    Memory truncated(bytes);
+    CHECK(analyze(truncated).status == Status::Truncated);
+}

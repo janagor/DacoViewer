@@ -21,6 +21,7 @@ constexpr Example examples[] = {
     { "key.png", Format::Png, 0, 12 },
     { "gray.png", Format::Png, 0, 4 },
     { "sample.qoi", Format::Qoi, 0, 6 },
+    { "mixed.qoi", Format::Qoi, 0, 28 },
     { "split.png", Format::Png, 0, 6 },
     { "sample.gif", Format::Gif, 2, 8 },
     { "sample.tif", Format::Tiff, 2, 6 },

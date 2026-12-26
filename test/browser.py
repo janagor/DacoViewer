@@ -378,6 +378,7 @@ def run(engine, url):
         ("gray.png", 11, 0, bytes.fromhex("1234ffff")),
         ("wide.zip", 6, 2, b"ABCD"), ("sample.tar", 7, 1, b"ABCD"),
         ("sample.qoi", 10, 0, bytes.fromhex("ff000000ff00")),
+        ("mixed.qoi", 10, 0, bytes.fromhex("0a141e280b131e28" + "0d162328" * 4 + "0a141e28")),
         ("split.png", 11, 0, bytes.fromhex("ff000000ff00")),
         ("sample.gif", 12, 2, bytes.fromhex("00ff00ff") * 2),
         ("sample.tif", 13, 2, bytes.fromhex("00ff00") * 2),
