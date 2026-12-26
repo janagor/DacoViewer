@@ -57,3 +57,18 @@ startup. See [measurements](test/quality.md).
 python3 -m playwright install chromium firefox
 python3 test/browser.py out/build/wasm
 ```
+
+## Troubleshooting
+
+- If CMake cannot resolve `dacoexec::dacoexec`, follow the
+  [local package steps](README_dependencies.md#optional-codec-package).
+  Configure in separate build trees for native and Wasm targets.
+- If the native application cannot load QtQuick or a platform plugin,
+  start it inside the development shell. On split SDKs, set
+  `QML_IMPORT_PATH` to the Qt QML directory and `QT_PLUGIN_PATH` to the
+  matching plugin root. `QT_DEBUG_PLUGINS=1` prints plugin lookup details.
+- QDoc requires an empty output directory. For a repeat run, use
+  `qdoc -outputdir "$(mktemp -d)" dacoviewer.qdocconf`.
+- If the browser says “Worker unavailable”, check that the server serves
+  `analysis-worker.js`, `analyzer.js` and `analyzer.wasm` next to the Qt
+  launcher. Reload after correcting the server or browser configuration.

@@ -89,3 +89,12 @@ These counters exclude Qt's separate module and browser-owned memory.
 The worker has a 128 MiB linear memory ceiling, a 1 MiB stack and a 256 KiB
 Asyncify buffer. Browser process memory exhaustion remains outside the
 decoder's recoverable budget errors.
+
+## Linux regression overview
+
+The final Linux checks included 19 core tests per preset, 33 GUI and codec
+tests per configuration and 35 ASan/UBSan tests with the five short fuzz
+campaigns. TSan also passed the interrupted multi-batch transfer check.
+Native UI smoke tests used the offscreen software renderer. The native
+latency estimates measure the worker as described in the
+[benchmark report](../benchmarks/README.md).
