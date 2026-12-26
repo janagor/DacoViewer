@@ -196,6 +196,13 @@ void Controller::poll()
         emit selected();
         emit changed();
     }
+    if (auto count = m_worker.pendingRecords(); m_busy && count) {
+        auto progress = QString("Loading %1 structure records…").arg(count);
+        if (m_message != progress) {
+            m_message = progress;
+            emit changed();
+        }
+    }
 }
 void Controller::buildIndex()
 {

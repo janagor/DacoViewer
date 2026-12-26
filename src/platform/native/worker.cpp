@@ -21,12 +21,14 @@ void Worker::stopLocked()
     m_job.reset();
     m_requests.clear();
     m_results.clear();
+    m_pending.clear();
 }
 void Worker::open(Job job)
 {
     std::lock_guard lock(m_mutex);
     stopLocked();
     m_stop = std::stop_source();
+    m_generation = job.generation;
     m_job = std::move(job);
     m_wake.notify_all();
 }
@@ -42,14 +44,46 @@ bool Worker::page(Offset generation, Offset offset)
 std::optional<Reply> Worker::poll()
 {
     std::lock_guard lock(m_mutex);
-    if (m_results.empty())
-        return { };
-    auto reply = std::move(m_results.front());
-    m_results.pop_front();
-    m_wake.notify_all();
-    return reply;
+    while (!m_results.empty()) {
+        auto message = std::move(m_results.front());
+        m_results.pop_front();
+        m_wake.notify_all();
+        if (auto *reply = std::get_if<Reply>(&message)) {
+            if (std::holds_alternative<Snapshot>(*reply))
+                m_pending.clear();
+            return std::move(*reply);
+        }
+        auto &batch = std::get<Records>(message);
+        if (batch.generation != m_generation)
+            continue;
+        for (auto &node : batch.values)
+            m_pending.push_back(std::move(node));
+        if (batch.completion) {
+            batch.completion->nodes.swap(m_pending);
+            return Reply{ Snapshot(std::move(batch.completion)) };
+        }
+    }
+    return { };
 }
-bool Worker::publish(Reply reply, std::stop_token stop)
+void Worker::transfer(Analysis analysis, std::stop_token stop)
+{
+    while (!stop.stop_requested()) {
+        Records batch{ analysis.generation, { }, { } };
+        batch.values.reserve(std::min<size_t>(analysis.nodes.size(), 256));
+        while (!analysis.nodes.empty() && batch.values.size() < 256) {
+            batch.values.push_back(std::move(analysis.nodes.front()));
+            analysis.nodes.pop_front();
+        }
+        if (analysis.nodes.empty()) {
+            batch.completion = std::make_unique<Analysis>(std::move(analysis));
+            publish(std::move(batch), stop);
+            return;
+        }
+        if (!publish(std::move(batch), stop))
+            return;
+    }
+}
+bool Worker::publish(Message reply, std::stop_token stop)
 {
     std::unique_lock lock(m_mutex);
     m_wake.wait(lock, stop, [this] { return m_results.size() < 4; });
@@ -97,7 +131,7 @@ void Worker::run(std::stop_token shutdown)
                     auto error = std::make_shared<Analysis>();
                     error->generation = generation;
                     error->fail(Status::Io, "Cannot open file");
-                    publish(error, stop);
+                    publish(Reply{ Snapshot(error) }, stop);
                     continue;
                 }
             }
@@ -132,13 +166,13 @@ void Worker::run(std::stop_token shutdown)
                 continue;
             if (job) {
                 auto analysis = analyze(*source, job->format, job->limits, stop, generation);
-                publish(std::make_shared<const Analysis>(std::move(analysis)), stop);
+                transfer(std::move(analysis), stop);
             }
         } catch (const std::exception &error) {
             auto result = std::make_shared<Analysis>();
             result->generation = generation;
             result->fail(Status::Io, error.what());
-            publish(result, stop);
+            publish(Reply{ Snapshot(result) }, stop);
             source.reset();
         }
     }

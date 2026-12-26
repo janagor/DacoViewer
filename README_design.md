@@ -15,9 +15,9 @@ references. Exact placement and integrity are independent.
 
 Only the native worker accesses files and codecs. It retains one coalesced
 open request, four page requests and up to four replies. It publishes the
-first page and one final immutable analysis snapshot, followed by requested
-pages. This implementation streams file and codec I/O but publishes metadata
-as one bounded snapshot. Qt indexes that snapshot on the GUI thread.
+first page, then transfers records in batches of at most 256 after analysis.
+The consumer assembles these into one immutable snapshot before exposing
+the tree. Qt indexes that snapshot on the GUI thread.
 Opening a new file revokes old messages by generation. File pages are
 64 KiB with a 128-page native cache and eight display pages. Input rows
 use a 64 MiB sliding window with explicit offset navigation.

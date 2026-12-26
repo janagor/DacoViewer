@@ -19,18 +19,33 @@ public:
     void cancel();
     bool page(Offset generation, Offset offset);
     std::optional<Reply> poll();
+    size_t pendingRecords()
+    {
+        std::lock_guard lock(m_mutex);
+        return m_pending.size();
+    }
 
 private:
     void run(std::stop_token shutdown);
     void stopLocked();
     bool m_release = false;
-    bool publish(Reply reply, std::stop_token stop);
+    struct Records
+    {
+        Offset generation;
+        std::vector<Node> values;
+        std::unique_ptr<Analysis> completion;
+    };
+    using Message = std::variant<Reply, Records>;
+    bool publish(Message message, std::stop_token stop);
+    void transfer(Analysis analysis, std::stop_token stop);
     std::mutex m_mutex;
     std::condition_variable_any m_wake;
     std::stop_source m_stop;
     std::optional<Job> m_job;
     std::deque<std::pair<Offset, Offset>> m_requests;
-    std::deque<Reply> m_results;
+    std::deque<Message> m_results;
+    std::deque<Node> m_pending;
+    Offset m_generation = 0;
     std::jthread m_thread;
 };
 } // namespace dacoviewer

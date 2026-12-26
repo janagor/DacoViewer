@@ -187,6 +187,41 @@ TEST_CASE("rapid reopen revokes stale results and wakes blocked publishers")
     std::filesystem::remove(path);
 }
 
+TEST_CASE("record batches assemble once and discard interrupted transfers")
+{
+    using namespace std::chrono_literals;
+    Worker worker;
+    auto fixture = example();
+    Job job{ 1, { }, Format::Drl };
+    job.limits.frame = 4;
+    job.candidate.assign(fixture.begin(), fixture.begin() + 8);
+    for (unsigned i = 0; i < 512; ++i)
+        job.candidate.insert(job.candidate.end(), fixture.begin() + 8, fixture.begin() + 23);
+    job.candidate.insert(job.candidate.end(), fixture.begin() + 23, fixture.end());
+    worker.open(job);
+    for (unsigned i = 0; i < 500 && !worker.pendingRecords(); ++i) {
+        (void)worker.poll();
+        std::this_thread::sleep_for(2ms);
+    }
+    REQUIRE(worker.pendingRecords() > 0);
+    CHECK(worker.pendingRecords() <= 4 * 256);
+    worker.cancel();
+    CHECK(worker.pendingRecords() == 0);
+    job.generation = 2;
+    worker.open(std::move(job));
+    Snapshot snapshot;
+    for (unsigned i = 0; i < 500 && !snapshot; ++i) {
+        auto reply = worker.poll();
+        if (reply && std::holds_alternative<Snapshot>(*reply))
+            snapshot = std::get<Snapshot>(*reply);
+        std::this_thread::sleep_for(2ms);
+    }
+    REQUIRE(snapshot);
+    CHECK(snapshot->generation == 2);
+    CHECK(snapshot->frames == 512);
+    CHECK(snapshot->nodes.size() == 512 * 6 + 7);
+    CHECK(snapshot->nodes.back().id == snapshot->nodes.size());
+}
 #include <random>
 TEST_CASE("deterministic bit mutations agree across file and memory sources")
 {
