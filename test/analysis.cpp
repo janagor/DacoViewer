@@ -498,3 +498,24 @@ TEST_CASE("bounded replay recovers late packet detail")
             late = true;
     CHECK(late);
 }
+#ifdef DACOVIEWER_CODEC
+#  include "encode.h"
+TEST_CASE("native encoders verify bounded round trips")
+{
+    for (auto format : { Format::Drl, Format::Zlib }) {
+        for (auto data : { example(), Bytes(1024, Byte{ 42 }), Bytes{ } }) {
+            Memory source(data);
+            auto candidate = encode(source, format, 256);
+            REQUIRE(candidate.status == Status::Complete);
+            CHECK(!candidate.wire.empty());
+            auto tiny = encode(source, format, 256, { }, 2);
+            CHECK(tiny.status != Status::Complete);
+            CHECK(tiny.wire.empty());
+            CHECK(encode(source, format, 0).status == Status::Limit);
+            std::stop_source stop;
+            stop.request_stop();
+            CHECK(encode(source, format, 32, stop.get_token()).status == Status::Cancelled);
+        }
+    }
+}
+#endif
