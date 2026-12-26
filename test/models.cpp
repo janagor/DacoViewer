@@ -63,6 +63,15 @@ int main(int argc, char **argv)
     scrolling.data(scrolling.index(0), Qt::UserRole);
     if (missing.size() != 5)
         return 22;
+    Candidate unavailable{ Format::Zlib, 4096 };
+    if (!candidateSummary(unavailable).contains("Unavailable")
+        || candidateSummary(unavailable).contains("framing bits"))
+        return 26;
+    unavailable.status = Status::Complete;
+    unavailable.partial = true;
+    unavailable.unknown = 32;
+    if (!candidateSummary(unavailable).contains("partial, 32 unknown bits"))
+        return 27;
     Controller controller;
     auto path = QStringLiteral("controller-測試.drl");
     QFile file(path);

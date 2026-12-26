@@ -5,6 +5,7 @@
 #include <QUrl>
 
 namespace dacoviewer {
+QString candidateSummary(const Candidate &candidate);
 class Controller : public QObject
 {
     Q_OBJECT

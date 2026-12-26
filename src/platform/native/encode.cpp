@@ -64,6 +64,8 @@ Candidate encode(Source &source, Format format, size_t block, std::stop_token st
                 || !source.valid()))
             result.status = Status::Internal;
         result.framing = checked.stats.framing;
+        result.unknown = checked.stats.unknown;
+        result.partial = result.unknown || (format == Format::Zlib && checked.omitted);
     }
     if (result.status != Status::Complete)
         result.wire.clear();

@@ -2,18 +2,25 @@
 #include <QFileInfo>
 #include <algorithm>
 namespace dacoviewer {
+QString candidateSummary(const Candidate &candidate)
+{
+    auto text = QString("%1  ·  block %2  ·  ")
+                        .arg(candidate.format == Format::Drl ? "DRL1" : "zlib")
+                        .arg(candidate.block);
+    if (candidate.status != Status::Complete)
+        return text + "Unavailable";
+    text += QString("%1 bytes  ·  %2 framing bits")
+                    .arg(candidate.wire.size())
+                    .arg(candidate.framing);
+    if (candidate.partial)
+        text += QString(" (partial, %1 unknown bits)").arg(candidate.unknown);
+    return text + QString("  ·  %1 ms").arg(candidate.milliseconds, 0, 'f', 2);
+}
 QStringList Controller::experiments() const
 {
     QStringList rows;
-    for (auto &c : m_candidates)
-        rows.append(QString("%1  ·  block %2  ·  %3  ·  %4 framing bits  ·  %5 ms")
-                            .arg(c.format == Format::Drl ? "DRL1" : "zlib")
-                            .arg(c.block)
-                            .arg(c.status == Status::Complete
-                                         ? QString::number(c.wire.size()) + " bytes"
-                                         : "Unavailable")
-                            .arg(c.framing)
-                            .arg(c.milliseconds, 0, 'f', 2));
+    for (const auto &candidate : m_candidates)
+        rows.append(candidateSummary(candidate));
     return rows;
 }
 void Controller::compare()

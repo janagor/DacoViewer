@@ -30,7 +30,7 @@ ApplicationWindow {
         id: compareDialog
         title: "New encoding experiment · dacoexec 17f8785"
         modal: true
-        width: 720
+        width: 1020
         height: 410
         anchors.centerIn: parent
         standardButtons: Dialog.Close

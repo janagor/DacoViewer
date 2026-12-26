@@ -13,7 +13,8 @@ struct Candidate
     size_t block;
     Bytes wire{ };
     Status status = Status::Unsupported;
-    Offset framing = 0;
+    Offset framing = 0, unknown = 0;
+    bool partial = false;
     double milliseconds = 0;
 };
 struct Job

@@ -775,3 +775,19 @@ TEST_CASE("trace omissions preserve the first skipped sequence through replay an
     CHECK(tiny.omitted > late.omitted);
 }
 #endif
+
+#ifdef DACOVIEWER_CODEC
+TEST_CASE("literal-heavy encoding reports partial framing after trace suppression")
+{
+    std::mt19937 random(0x44a31u);
+    Bytes data(160 << 10);
+    for (auto &byte : data)
+        byte = Byte(random() & 127);
+    Memory source(std::move(data));
+    auto candidate = encode(source, Format::Zlib, 32768);
+    REQUIRE(candidate.status == Status::Complete);
+    CHECK(candidate.partial);
+    CHECK(candidate.unknown > 0);
+    CHECK(candidate.framing + candidate.unknown <= candidate.wire.size() * 8);
+}
+#endif
