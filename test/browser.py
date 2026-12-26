@@ -84,6 +84,12 @@ window.Worker = class extends Worker {
             if (data.type === "metrics") report.metrics = data;
             if (data.type === "cancelled") report.delay = performance.now() - report.cancel;
             if (data.type !== "batch") return;
+            if (this === window.probe && data.kind === 5 && data.id === "solid") {
+                setTimeout(() => {
+                    report.cancel = performance.now();
+                    this.postMessage({type:"cancel", version:2, id:data.id});
+                }, 70);
+            }
             if (data.kind === 5 && data.id === "999") {
                 report.cancel = performance.now();
                 this.postMessage({type:"cancel", version:2, id:data.id});
@@ -299,6 +305,36 @@ def run(engine, url):
         delivered, verified = struct.unpack_from("<QQ", header, 80)
         return report, fmt, status, delivered, verified
 
+    def choose_format(index):
+        page.mouse.click(419, 30)
+        page.wait_for_timeout(150)
+        page.keyboard.press("Home")
+        for _ in range(index):
+            page.keyboard.press("ArrowDown")
+        page.keyboard.press("Enter")
+        page.wait_for_timeout(300)
+
+    corpus_root = Path(__file__).parent / "corpus"
+    choose_format(16)
+    pick(page, "raw1", (corpus_root / "raw1").read_bytes())
+    assert result()[1:3] == (16, 7)
+    page.wait_for_timeout(300)
+    page.mouse.click(238, 103)
+    page.keyboard.press("Control+a")
+    page.keyboard.type("4096")
+    page.keyboard.press("Tab")
+    page.evaluate("resetReport()")
+    page.mouse.click(1090, 103)
+    report, *values = result()
+    assert values == [16, 0, 4, 0], values
+    assert [bytes(buf) for k, buf in report["parts"] if k == 3] == [b"ABCD"]
+    for index, name in ((17, "raw2"), (15, "sample.lzma"), (19, "sample.br"),
+                        (8, "wrapped.tgz"), (9, "wrapped.tbz")):
+        choose_format(index)
+        pick(page, name, (corpus_root / name).read_bytes())
+        assert result()[1:3] == (index, 1 if index in (8, 9) else 0), name
+        page.wait_for_timeout(150)
+    choose_format(0)
     pick(page)
     assert result()[1:] == (2, 0, 4, 4)
     page.wait_for_timeout(350)
@@ -332,6 +368,14 @@ def run(engine, url):
         assert (begin, end) in set(packet_spans(report["parts"]))
         assert [bytes(chunk) for kind, chunk in report["parts"] if kind == 3] == [b"AAAA"]
     samples = [
+        ("frames.zst", 14, 2, b"ABCD"), ("streams.xz", 18, 2, b"ABCD"),
+        ("stereo.flac", 20, 0, bytes.fromhex("00800000ff7f0100")),
+        ("dispose.gif", 12, 3, bytes.fromhex("ff0000ff") * 2),
+        ("copy.7z", 21, 1, b"ABCD"), ("override.tar", 7, 1, b"ABCD"),
+        ("tiles.tif", 13, 1, bytes.fromhex("ff0000") * 34),
+        ("palette.png", 11, 0, bytes([64])),
+        ("key.png", 11, 0, bytes.fromhex("123456789abcffffffffffff")),
+        ("gray.png", 11, 0, bytes.fromhex("1234ffff")),
         ("wide.zip", 6, 2, b"ABCD"), ("sample.tar", 7, 1, b"ABCD"),
         ("sample.qoi", 10, 0, bytes.fromhex("ff000000ff00")),
         ("split.png", 11, 0, bytes.fromhex("ff000000ff00")),
@@ -366,6 +410,14 @@ def run(engine, url):
                 assert (actual, status, count, verified) == (6, 0, 4, 4)
                 assert [bytes(buf) for k, buf in report["parts"] if k == 3] == [b"ABCD"]
                 assert list(packet_spans(report["parts"]))
+                page.wait_for_timeout(350)
+                page.mouse.click(104, 162)
+                page.wait_for_timeout(200)
+                page.evaluate("resetReport()")
+                page.mouse.click(105, 650)
+                report, *values = result()
+                assert values == [6, 0, 5, 5], values
+                assert [bytes(buf) for k, buf in report["parts"] if k == 3] == [b"first"]
             if name in ("sample.qoi", "split.png", "sample.flac"):
                 await_preview(page, name)
         for payload in (data[:5], data):
@@ -378,8 +430,26 @@ def run(engine, url):
                 continue
             assert (actual, status, count) == (fmt, 0, len(expected)), (name, actual, status, count)
             assert b"".join(bytes(buf) for k, buf in report["parts"] if k == 3) == expected, name
+            checked = fmt in (6, 8, 9, 11, 14, 18, 20, 21) and name != "unchecked.xz"
+            assert verified == (count if checked else 0), name
+            header = bytes(report["parts"][0][1])
+            selected, = struct.unpack_from("<I", header, 128)
+            assert selected == unit, name
+            offset = 148
+            for _ in range(3):
+                size, = struct.unpack_from("<I", header, offset)
+                offset += 4 + size
+            framing, packets, unknown, wire_size = struct.unpack_from("<QQQQ", header, offset + 8)
+            assert framing + packets + unknown == wire_size * 8 == len(data) * 8, name
             assert 0 < report["metrics"]["heap"] <= 128 << 20
     print("Expanded corpus passed", len(samples))
+    # The second solid entry follows an 8 MiB prefix. Allow the worker
+    # to enter folder decoding before cancelling and replacing the session.
+    solid = (corpus_root / "prefix.7z").read_bytes()
+    page.evaluate("openProbe", [list(solid), 21, "solid", [2, 0, 3, 0, 2, -1, -1]])
+    page.wait_for_function("window.report?.delay >= 0", timeout=5000)
+    assert not page.evaluate("report.done")
+    assert inspect(bytes.fromhex(corpus[0][0]))[4] == 4
     expansion = zlib.compress(bytes(33 << 20))
     page.evaluate("openProbe", [list(expansion), 0, "999"])
     page.wait_for_function("window.report?.delay >= 0", timeout=5000)

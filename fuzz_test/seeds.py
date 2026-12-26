@@ -19,4 +19,10 @@ member = gzip.compress(b"AAAA", mtime=0)
 (root / "bad-member").write_bytes(member + member[:-1])
 for vector in (Path(__file__).parent.parent / "test" / "corpus").iterdir():
     if vector.is_file() and vector.suffix != ".py":
-        (root / vector.name).write_bytes(vector.read_bytes())
+        content = vector.read_bytes()
+        (root / vector.name).write_bytes(content)
+        manual = {"sample.lzma": 9, "raw1": 10, "raw2": 11, "sample.br": 13,
+                  "wrapped.tgz": 2, "wrapped.tbz": 3}
+        unit = 2 if vector.name in ("wide.zip", "sample.7z", "frames.zst", "streams.xz") else 1
+        dispatch = manual.get(vector.name, 31) + unit * 32
+        (root / ("dispatch-" + vector.name)).write_bytes(bytes([dispatch]) + content)

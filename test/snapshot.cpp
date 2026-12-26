@@ -2,10 +2,32 @@
 #include <charconv>
 #include "vectors.h"
 #include <iostream>
+#include <sstream>
 
 using namespace dacoviewer;
 
 namespace {
+// Shared native/Wasm semantic snapshot. Include ranges and values as well
+// as sample bytes so a correct length alone cannot hide a mapping change.
+std::string semantic(const Analysis &a)
+{
+    std::ostringstream out;
+    out << a.unit << "," << a.verified << "," << a.stats.framing << "," << a.stats.packet << ","
+        << a.stats.unknown << ",";
+    constexpr char hex[] = "0123456789abcdef";
+    for (auto byte : a.preview) {
+        auto n = std::to_integer<unsigned>(byte);
+        out << hex[n / 16] << hex[n % 16];
+    }
+    for (auto &node : a.nodes) {
+        if (node.id != 1 && node.kind != Kind::Unit && node.kind != Kind::Packet
+            && node.kind != Kind::Integrity)
+            continue;
+        out << " " << unsigned(node.kind) << ":" << node.bits.begin << "-" << node.bits.end << "/"
+            << node.output.begin << "-" << node.output.end << "/" << node.value;
+    }
+    return out.str();
+}
 struct Fixture
 {
     std::string_view wire;
@@ -25,6 +47,11 @@ constexpr Fixture corpus[] = {
 } // namespace
 int main()
 {
+    static constexpr std::pair<std::string_view, std::string_view> expected[] = {
+#include "semantic.inc"
+    };
+    static_assert(std::size(expected) == std::size(examples));
+    size_t index = 0;
     for (auto &sample : examples) {
         Memory source(vectorBytes(sample.name));
         Limits limits;
@@ -34,6 +61,12 @@ int main()
         std::cout << sample.name << " status=" << int(a.status) << " " << a.diagnostic
                   << " delivered=" << a.delivered << " verified=" << a.verified
                   << " nodes=" << a.nodes.size() << " " << a.description << "\n";
+        auto [path, reference] = expected[index++];
+        auto actual = semantic(a);
+        if (path != sample.name || reference != actual) {
+            std::cerr << sample.name << " semantic mismatch\n" << actual << "\n";
+            return 5;
+        }
         if (a.status != Status::Complete || a.format != sample.format
             || a.delivered != sample.length || a.preview.size() != sample.length)
             return 4;

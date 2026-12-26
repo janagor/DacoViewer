@@ -1,6 +1,7 @@
 #include "vectors.h"
 #include <catch2/catch_test_macros.hpp>
 #include <algorithm>
+#include <thread>
 using namespace dacoviewer;
 TEST_CASE("Archive selection is ordinal and checks the chosen payload")
 {
@@ -377,4 +378,75 @@ TEST_CASE("TAR header and pax fields separate effective values and wrapped logic
             CHECK(node("Padding").text.find("[1540, 2048)") != std::string::npos);
         }
     }
+}
+TEST_CASE("GIF previous disposal and transparent pixels preserve the first canvas")
+{
+    Memory source(vectorBytes("dispose.gif"));
+    Limits l;
+    auto first = analyze(source);
+    l.unit = 2;
+    auto second = analyze(source, Format::Gif, l);
+    l.unit = 3;
+    auto third = analyze(source, Format::Gif, l);
+    REQUIRE(third.status == Status::Complete);
+    CHECK(third.preview == first.preview);
+    CHECK(third.preview != second.preview);
+    CHECK(std::ranges::any_of(third.nodes, [](auto &n) {
+        return n.value == 3 && n.kind == Kind::Unit
+                && n.text.find("transparent") != std::string::npos;
+    }));
+}
+TEST_CASE("Copy files and multichannel signed PCM retain independent semantics")
+{
+    Memory plain(vectorBytes("copy.7z"));
+    Limits limits;
+    limits.unit = 1;
+    auto copy = analyze(plain, Format::Auto, limits);
+    CHECK(copy.preview == Bytes{ Byte{ 'A' }, Byte{ 'B' }, Byte{ 'C' }, Byte{ 'D' } });
+    CHECK(std::ranges::any_of(copy.nodes,
+                              [](auto &n) { return n.text.find("Copy") != std::string::npos; }));
+    Memory stereo(vectorBytes("stereo.flac"));
+    auto audio = analyze(stereo);
+    REQUIRE(audio.status == Status::Complete);
+    CHECK(audio.thumbHeight == 96);
+    CHECK(std::ranges::any_of(audio.nodes, [](auto &n) {
+        return n.label == "Channel 1" && n.text.find("min -32768") != std::string::npos;
+    }));
+    CHECK(std::ranges::any_of(audio.nodes, [](auto &n) {
+        return n.label == "Channel 2" && n.text.find("max 1") != std::string::npos;
+    }));
+}
+TEST_CASE("Solid archives can be cancelled and reopened")
+{
+    auto wire = vectorBytes("sample.7z");
+    Memory file(wire);
+    Limits l;
+    l.unit = 2;
+    Memory solid(vectorBytes("prefix.7z"));
+    std::stop_source stop;
+    std::jthread interrupt([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        stop.request_stop();
+    });
+    l.quota = 1;
+    auto cancelled = analyze(solid, Format::SevenZip, l, stop.get_token());
+    CHECK(cancelled.status == Status::Cancelled);
+    CHECK(cancelled.verified == 0);
+    CHECK(analyze(file, Format::Auto, l).verified == 4);
+}
+TEST_CASE("Oversize stream windows and dictionary declarations fail before output")
+{
+    auto zst = vectorBytes("sample.zst");
+    zst[4] = Byte{ 0 };
+    zst[5] = Byte{ 0x78 };
+    Memory frame(zst);
+    auto result = analyze(frame, Format::Zstd);
+    CHECK(result.status == Status::Limit);
+    CHECK(result.delivered == 0);
+    auto lzma = vectorBytes("sample.lzma");
+    lzma[4] = Byte{ 4 };
+    Memory oversized(lzma);
+    auto invalid = analyze(oversized, Format::Lzma);
+    CHECK(invalid.status == Status::Limit);
+    CHECK(invalid.delivered == 0);
 }

@@ -101,13 +101,29 @@ def generate():
     Path('sample.flac').write_bytes(tool('flac', '--silent', '--no-padding', '--no-seektable',
         '--force-raw-format', '--endian=little', '--sign=signed', '--channels=1', '--bps=16',
         '--sample-rate=8000', '-c', '-', data=samples))
+    Path('stereo.flac').write_bytes(tool('flac', '--silent', '--no-padding', '--no-seektable',
+        '--force-raw-format', '--endian=little', '--sign=signed', '--channels=2', '--bps=16',
+        '--sample-rate=8000', '-c', '-', data=samples))
+    Path('dispose.gif').write_bytes(tool('magick', '-size', '2x1', '-dispose', 'None', 'xc:red',
+        '-dispose', 'Previous', 'xc:lime', '-dispose', 'Background', 'xc:none', 'gif:-'))
+    Path('frames.zst').write_bytes(tool('zstd', '-q', '--no-check', '-c', data=b'first') +
+        bytes.fromhex('502a4d180100000000') + Path('sample.zst').read_bytes())
+    Path('streams.xz').write_bytes(lzma.compress(b'first', check=lzma.CHECK_NONE) +
+        bytes(4) + Path('sample.xz').read_bytes())
     with tempfile.TemporaryDirectory() as temp:
         dest = Path('sample.7z').resolve()
+        plain = Path('copy.7z').resolve()
+        large = Path('prefix.7z').resolve()
         os.chdir(temp)
         Path('a').write_bytes(b'first')
         Path('b').write_bytes(data)
         tool('7zz', 'a', '-mtm=off', '-m0=LZMA2:d=12', '-ms=on', '-mhc=on', str(Path('data.7z')), 'a', 'b')
         dest.write_bytes(Path('data.7z').read_bytes())
+        tool('7zz', 'a', '-mtm=off', '-m0=Copy', '-ms=off', '-mhc=off', 'copy.7z', 'b')
+        plain.write_bytes(Path('copy.7z').read_bytes())
+        Path('a').write_bytes(bytes(8 << 20))
+        tool('7zz', 'a', '-mtm=off', '-m0=LZMA2:d=12', '-ms=on', '-mhc=on', 'prefix.7z', 'a', 'b')
+        large.write_bytes(Path('prefix.7z').read_bytes())
 
 
 if __name__ == '__main__':

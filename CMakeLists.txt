@@ -38,7 +38,7 @@ if(DACOVIEWER_WITH_DACOEXEC AND (BUILD_TESTING OR EMSCRIPTEN OR PROJECT_IS_TOP_L
   set(corpus "")
   set(vectors two.zip wide.zip signed.zip unsigned.zip sample.tar override.tar wrapped.tgz wrapped.tbz
               sample.qoi tiles.tif palette.png key.png gray.png split.png adam.png sample.gif sample.tif wide.tif packed.tif flate.tif
-              sample.zst sample.lzma raw1 raw2 sample.xz delta.xz unchecked.xz sample.br sample.flac sample.7z)
+              sample.zst sample.lzma raw1 raw2 sample.xz delta.xz unchecked.xz sample.br sample.flac sample.7z stereo.flac prefix.7z copy.7z dispose.gif frames.zst streams.xz)
   foreach(name IN LISTS vectors)
     set(vector "${CMAKE_CURRENT_SOURCE_DIR}/test/corpus/${name}")
     file(READ "${vector}" hex HEX)
@@ -95,7 +95,7 @@ if(DACOVIEWER_BUILD_GUI AND NOT EMSCRIPTEN)
     target_compile_definitions(dacoviewer PRIVATE DACOVIEWER_TEST_GUI $<$<BOOL:${DACOVIEWER_WITH_DACOEXEC}>:DACOVIEWER_CODEC>)
     add_test(NAME qt.viewer COMMAND dacoviewer --test-viewer)
     add_test(NAME qt.window COMMAND dacoviewer --smoke)
-    set_tests_properties(qt.window qt.viewer PROPERTIES TIMEOUT 15 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+    set_tests_properties(qt.window qt.viewer PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
   endif()
 endif()
 

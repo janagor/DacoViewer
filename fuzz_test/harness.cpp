@@ -7,6 +7,11 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *input, size_t size)
     if (size > 65536)
         return 0;
     auto data = std::as_bytes(std::span(input, size));
+#ifdef FUZZ_expanded
+    if (!size)
+        return 0;
+    data = data.subspan(1);
+#endif
     Memory source(Bytes(data.begin(), data.end()));
 #ifdef FUZZ_cursor
     if (size >= 2) {
@@ -25,12 +30,10 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *input, size_t size)
     limits.page = 257;
     Format format = Format::Auto;
 #  if defined(FUZZ_expanded)
-    if (!size)
-        return 0;
-    limits.unit = 1 + (input[size - 1] & 1);
+    limits.unit = (input[0] >> 5) % 3;
     limits.dictionary = 4096;
-    if (input[0] < 16)
-        format = Format(unsigned(Format::Zip) + input[0]);
+    if ((input[0] & 31) < 16)
+        format = Format(unsigned(Format::Zip) + (input[0] & 31));
 #  elif defined(FUZZ_decoder)
     format = Format::Drl;
 #  elif defined(FUZZ_deflate)
@@ -43,7 +46,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *input, size_t size)
         || result.nodes.size() > limits.records)
         std::abort();
     for (auto &node : result.nodes)
-        if (node.bits.end > size * 8 || node.bits.begin > node.bits.end
+        if (node.bits.end > data.size() * 8 || node.bits.begin > node.bits.end
             || (node.verified && node.output.end > result.verified))
             std::abort();
 #endif
