@@ -54,3 +54,31 @@ TEST_CASE("transactional bit windows")
     Cursor big(memory);
     CHECK(big.field(2, std::endian::big) == 0x1234);
 }
+
+#include "file.h"
+#include <fstream>
+TEST_CASE("native pages evict and invalidate on shrink")
+{
+    constexpr Offset end = 1ULL << 32;
+    auto path = "test-sparse.bin";
+    {
+        std::ofstream file(path, std::ios::binary);
+        file.seekp(end - 1);
+        file << "AB";
+        REQUIRE(file.good());
+    }
+    auto file = openFile(path, 1);
+    REQUIRE(file);
+    Cursor cursor(*file, (end - 1) * 8);
+    CHECK(cursor.field(2, std::endian::big) == 0x4142);
+    Byte data[4]{ };
+    CHECK(file->read(0, data).count == 4);
+    CHECK(file->read(end, data).count == 1);
+    CHECK(data[0] == Byte{ 66 });
+    std::filesystem::resize_file(path, 1);
+    CHECK(file->read(0, data).status == ReadStatus::Error);
+    file.reset();
+    REQUIRE(openFile(path)->size() == 1);
+    std::filesystem::remove(path);
+    CHECK_FALSE(openFile(path));
+}

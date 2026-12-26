@@ -3,3 +3,7 @@ add_library(dacoviewer::core ALIAS dacoviewer_core)
 target_include_directories(dacoviewer_core PUBLIC "${PROJECT_SOURCE_DIR}/include")
 target_compile_features(dacoviewer_core PUBLIC cxx_std_20)
 target_link_libraries(dacoviewer_core PRIVATE DACOVIEWER_options DACOVIEWER_warnings)
+
+add_library(dacoviewer_native STATIC platform/native/file.cpp)
+target_include_directories(dacoviewer_native PUBLIC platform/native)
+target_link_libraries(dacoviewer_native PUBLIC dacoviewer::core PRIVATE DACOVIEWER_options DACOVIEWER_warnings)
