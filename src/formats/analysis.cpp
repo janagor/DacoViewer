@@ -3,6 +3,7 @@
 #include <cstring>
 
 namespace dacoviewer {
+void scanDrl(Source &, Analysis &, const Limits &, std::stop_token);
 Offset Analysis::add(Node node, const Limits &limits)
 {
     if (nodes.size() >= limits.records || nodes.size() >= limits.metadata / (sizeof(Node) + 128)) {
@@ -32,7 +33,7 @@ void raw(Source &, Analysis &result, const Limits &limits, std::stop_token)
 std::span<const Descriptor> formats()
 {
     static constexpr Descriptor descriptors[] = {
-        { Format::Drl, "DRL1", drl, nullptr },
+        { Format::Drl, "DRL1", drl, scanDrl },
         { Format::Raw, "Raw", [](std::span<const Byte>) { return true; }, raw }
     };
     return descriptors;
