@@ -97,6 +97,10 @@ Controller::Controller()
     });
     connect(&m_timer, &QTimer::timeout, this, &Controller::poll);
     m_timer.start(15);
+#ifdef __EMSCRIPTEN__
+    m_available = false;
+    m_message = "Starting analysis worker…";
+#endif
 }
 void Controller::clear()
 {
@@ -122,8 +126,12 @@ void Controller::open(QUrl path, int mode)
     m_busy = path.isLocalFile();
     m_message = m_busy ? "Reading local file…" : "Select a local file";
     if (m_busy)
+#ifdef __EMSCRIPTEN__
+        m_worker.open({ m_generation, { }, Format(mode), m_limits });
+#else
         m_worker.open({ m_generation, QFileInfo(path.toLocalFile()).filesystemFilePath(),
                         Format(mode), m_limits });
+#endif
     else
         m_worker.cancel();
     emit changed();
@@ -137,6 +145,14 @@ void Controller::cancel()
 }
 void Controller::poll()
 {
+#ifdef __EMSCRIPTEN__
+    if (m_worker.ready() != m_available
+        || (m_worker.failed() && m_message != "Worker unavailable")) {
+        m_available = m_worker.ready();
+        m_message = m_available ? "Worker ready" : "Worker unavailable";
+        emit changed();
+    }
+#endif
     while (auto reply = m_worker.poll()) {
         if (auto *comparison = std::get_if<Comparison>(&*reply)) {
             if (comparison->generation == m_generation) {

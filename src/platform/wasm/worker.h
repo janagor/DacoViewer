@@ -1,0 +1,18 @@
+#ifndef DACOVIEWER_WASM_WORKER_H
+#define DACOVIEWER_WASM_WORKER_H
+#include "../session.h"
+namespace dacoviewer {
+class Worker
+{
+public:
+    Worker();
+    ~Worker();
+    bool ready() const;
+    bool failed() const;
+    void open(Job);
+    void cancel();
+    bool page(Offset, Offset);
+    std::optional<Reply> poll();
+};
+} // namespace dacoviewer
+#endif

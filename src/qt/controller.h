@@ -16,6 +16,7 @@ class Controller : public QObject
     Q_PROPERTY(QString selectedId READ selectedId NOTIFY selected)
     Q_PROPERTY(QStringList alternatives READ alternatives NOTIFY selected)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
+    Q_PROPERTY(bool available READ available NOTIFY changed)
     Q_PROPERTY(bool failed READ failed NOTIFY changed)
     Q_PROPERTY(QString name READ name NOTIFY changed)
     Q_PROPERTY(QStringList experiments READ experiments NOTIFY changed)
@@ -44,6 +45,7 @@ public:
     QString detail() const;
     QString selectedId() const { return m_selected ? QString::number(m_selected->id) : QString(); }
     QStringList alternatives() const { return m_alternatives; }
+    bool available() const { return m_available; }
     bool busy() const { return m_busy; }
     bool failed() const;
     Q_INVOKABLE void open(QUrl path, int mode = 0);
@@ -94,6 +96,7 @@ private:
     Snapshot m_snapshot;
     const Node *m_selected = nullptr;
     bool m_busy = false;
+    bool m_available = true;
     QString m_message;
 };
 } // namespace dacoviewer

@@ -9,29 +9,6 @@
 #include <variant>
 
 namespace dacoviewer {
-struct Job
-{
-    Offset generation;
-    std::filesystem::path path;
-    Format format = Format::Auto;
-    Limits limits{ };
-    Offset replayGeneration = 0;
-    bool compare = false;
-    Bytes candidate{ };
-};
-struct PageReply
-{
-    Offset generation, offset;
-    Bytes data;
-};
-using Snapshot = std::shared_ptr<const Analysis>;
-struct Comparison
-{
-    Offset generation;
-    std::vector<Candidate> candidates;
-};
-using Reply = std::variant<Snapshot, PageReply, Comparison>;
-
 /*! One coalescing open slot. Only the worker touches the source. */
 class Worker
 {

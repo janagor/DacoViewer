@@ -130,7 +130,8 @@ ApplicationWindow {
         onAccepted: session.open(selectedFile, format.currentIndex)
     }
     Shortcut {
-        sequence: StandardKey.Open
+        sequences: [StandardKey.Open]
+        enabled: session.available
         onActivated: picker.open()
     }
     header: ToolBar {
@@ -150,10 +151,12 @@ ApplicationWindow {
             }
             Button {
                 text: "Open…"
+                enabled: session.available
                 onClicked: picker.open()
             }
             ComboBox {
                 id: format
+                implicitWidth: 180
                 model: ["Detect format", "Raw bytes", "DRL1", "zlib", "Raw DEFLATE", "gzip"]
                 onActivated: session.reopen(currentIndex)
             }
@@ -292,6 +295,7 @@ ApplicationWindow {
             }
             Button {
                 text: "Choose file…"
+                enabled: session.available
                 onClicked: picker.open()
             }
         }
