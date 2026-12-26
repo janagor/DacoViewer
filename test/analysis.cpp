@@ -127,6 +127,7 @@ TEST_CASE("verified packet links require matching structural and decoder counts"
     auto data = example();
     Limits limits;
     limits.frame = 4;
+    limits.output = 4;
     auto result = inspect(data, limits);
     REQUIRE(result.status == Status::Complete);
     CHECK(result.nodes.at(7).bits == Range{ 168, 184 });
@@ -138,6 +139,7 @@ TEST_CASE("verified packet links require matching structural and decoder counts"
     CHECK(bad.verified == 0);
     auto two = example();
     two.insert(two.begin() + 23, data.begin() + 8, data.begin() + 23);
+    limits.output = 8;
     auto partial = inspect(two, limits);
     CHECK(partial.status == Status::Integrity);
     CHECK(partial.verified == 4);

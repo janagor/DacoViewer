@@ -1,0 +1,7 @@
+[
+  ["include/dacoviewer/range.h","bytes > UINT64_MAX","bytes >= UINT64_MAX","checked bit conversion"],
+  ["src/core/cursor.cpp","m_position += width","m_position += 0","transactional bit windows"],
+  ["src/formats/drl.cpp","length > result.expected","length >= result.expected","packet bounds and independent detail limit"],
+  ["src/codecs/driver.h","status = Status::Integrity;","status = Status::Complete;","verified packet links require matching structural and decoder counts"],
+  ["src/formats/drl.cpp","plain > limits.output","plain >= limits.output","verified packet links require matching structural and decoder counts"]
+]
