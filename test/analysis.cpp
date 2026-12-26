@@ -577,3 +577,35 @@ TEST_CASE("browser wire protocol preserves wide coordinates and rejects short re
     protocol::record(shortRead, decoded);
     CHECK_FALSE(shortRead.done());
 }
+
+#ifdef __linux__
+#  include <sys/stat.h>
+TEST_CASE("native worker rejects FIFOs and accepts the next regular file")
+{
+    using namespace std::chrono_literals;
+    const auto path = "worker-pipe.bin";
+    REQUIRE(::mkfifo(path, 0600) == 0);
+    Worker worker;
+    auto receive = [&worker]() -> Snapshot {
+        for (unsigned i = 0; i < 500; ++i) {
+            auto reply = worker.poll();
+            if (reply && std::holds_alternative<Snapshot>(*reply))
+                return std::get<Snapshot>(*reply);
+            std::this_thread::sleep_for(2ms);
+        }
+        return { };
+    };
+    worker.open({ 1, path });
+    auto refused = receive();
+    std::filesystem::remove(path);
+    REQUIRE(refused);
+    CHECK(refused->status == Status::Io);
+    std::ofstream(path, std::ios::binary) << "hello";
+    worker.open({ 2, path });
+    auto valid = receive();
+    std::filesystem::remove(path);
+    REQUIRE(valid);
+    CHECK(valid->generation == 2);
+    CHECK(valid->status == Status::Structure);
+}
+#endif
