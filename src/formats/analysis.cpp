@@ -40,10 +40,14 @@ void inspectDrl(Source &source, Analysis &a, const Limits &limits, std::stop_tok
 }
 Offset Analysis::add(Node node, const Limits &limits)
 {
-    if (nodes.size() >= limits.records || nodes.size() >= limits.metadata / (sizeof(Node) + 128)) {
+    if (nodes.size() >= limits.records
+        || extraMetadata + node.widths.size() + node.text.size() > limits.metadata
+        || nodes.size() >= (limits.metadata - extraMetadata - node.widths.size() - node.text.size())
+                        / (sizeof(Node) + 160)) {
         ++omitted;
         return 0;
     }
+    extraMetadata += node.widths.size() + node.text.size();
     node.id = nodes.size() + 1;
     nodes.push_back(node);
     return node.id;

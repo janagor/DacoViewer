@@ -1,0 +1,123 @@
+#include "collector.h"
+#include "driver.h"
+#include <dacoexec/deflate_decoder.hpp>
+#include <dacoexec/zlib_decoder.hpp>
+#include <dacoexec/gzip_decoder.hpp>
+#include <memory>
+
+namespace dacoviewer {
+namespace {
+Range range(trace::interval interval)
+{
+    return { interval.begin_, interval.end_ };
+}
+std::string_view name(trace::part part)
+{
+    static constexpr std::string_view labels[] = {
+        "BFINAL",       "BTYPE",  "Alignment", "LEN",     "NLEN",          "End of block",
+        "Padding",      "HLIT",   "HDIST",     "HCLEN",   "Ordered width", "Width symbol",
+        "Repeat extra", "Method", "Window",    "Flags",   "Signature",     "Metadata",
+        "XLEN",         "Extra",  "Filename",  "Comment", "FHCRC",         "Adler-32",
+        "CRC32",        "ISIZE"
+    };
+    return labels[size_t(part)];
+}
+struct Translator
+{
+    std::array<Offset, 4> scopes{ };
+    size_t depth = 0;
+    void append(const trace::event &event, Analysis &a, const Limits &limits)
+    {
+        Node node;
+        node.bits = range(event.bits_);
+        node.order = Order::Lsb;
+        node.sequence = event.sequence_;
+        node.member = event.member_;
+        node.block = event.block_;
+        node.parent = depth ? scopes[depth - 1] : 0;
+        auto &data = event.data_;
+        if (auto *scope = std::get_if<trace::scope>(&data)) {
+            if (scope->boundary_ == trace::boundary::end) {
+                if (depth) {
+                    auto id = scopes[--depth];
+                    if (id) {
+                        auto &parent = a.nodes.at(id - 1);
+                        parent.bits = node.bits;
+                        parent.output = range(event.bytes_);
+                        parent.mapping = Mapping::Enclosing;
+                    }
+                }
+                return;
+            }
+            static constexpr std::string_view layers[] = { "Stream", "Member", "Payload", "Block" };
+            node.kind = Kind::Scope;
+            node.label = layers[size_t(scope->layer_)];
+            node.value = event.block_ ? event.block_ : event.member_;
+            if (depth < scopes.size())
+                scopes[depth++] = a.add(node, limits);
+            return;
+        }
+        if (auto *field = std::get_if<trace::field_value>(&data)) {
+            node.label = name(field->part_);
+            node.value = field->value_;
+        } else if (auto *table = std::get_if<trace::table>(&data)) {
+            node.kind = Kind::Table;
+            static constexpr std::string_view alphabets[] = { "Code lengths",
+                                                              "Literal / length table",
+                                                              "Distance table" };
+            node.label = alphabets[size_t(table->alphabet_)];
+            node.value = table->fixed_;
+            for (auto width : table->widths_)
+                node.widths.push_back(uint8_t(width));
+        } else if (auto *token = std::get_if<trace::token>(&data)) {
+            node.kind = Kind::Packet;
+            static constexpr std::string_view operations[] = { "Stored", "Literal", "Match" };
+            node.label = operations[size_t(token->operation_)];
+            node.value = token->operation_ == trace::operation::literal
+                    ? token->literal_length_.value_
+                    : token->length_;
+            node.output = range(event.bytes_);
+            node.dependency = range(token->source_);
+            node.codeBits = range(token->literal_length_.bits_);
+            node.distanceBits = range(token->distance_code_.bits_);
+            node.mapping = Mapping::Exact;
+        } else if (auto *integrity = std::get_if<trace::integrity>(&data)) {
+            node.kind = Kind::Integrity;
+            node.label = name(integrity->part_);
+            node.value = integrity->expected_;
+            node.text = integrity->passed() ? "Check passed" : "Check failed";
+        } else
+            node.label = "End";
+        a.add(std::move(node), limits);
+    }
+};
+template <class Decoder>
+void inflate(Source &source, Analysis &a, const Limits &limits, std::stop_token stop)
+{
+    auto codec = std::make_unique<Decoder>();
+    auto collector = std::make_unique<Collector>();
+    auto reset = codec->reset({ limits.output });
+    if (auto error = reset.error_if())
+        return codecError(a, *error);
+    Translator translator;
+    drive(source, a, limits, stop, *codec,
+          [&](auto input, bool final, auto output, unsigned quota) {
+              collector->count = 0;
+              auto result = codec->step(input, final, output, std::min(quota, 16u), *collector);
+              for (size_t i = 0; i < collector->count; ++i)
+                  translator.append(collector->entries[i].event, a, limits);
+              return result;
+          });
+    if (collector->invalid)
+        a.fail(Status::Internal, "Unexpected decoder event sequence");
+    for (auto &node : a.nodes)
+        if (node.kind == Kind::Packet && node.output.end <= a.verified)
+            node.verified = true;
+}
+} // namespace
+void decodeDeflate(Source &s, Analysis &a, const Limits &l, std::stop_token stop)
+{
+    static_assert(dacoexec::deflate::decoder_revision == 1);
+    inflate<dacoexec::deflate::decoder>(s, a, l, stop);
+}
+} // namespace dacoviewer

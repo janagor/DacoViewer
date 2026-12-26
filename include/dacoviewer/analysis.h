@@ -43,6 +43,10 @@ struct Node
     Order order = Order::Msb;
     Mapping mapping = Mapping::Unavailable;
     bool verified = false;
+    Offset sequence = 0, member = 0, block = 0;
+    Range dependency{ }, codeBits{ }, distanceBits{ };
+    std::vector<uint8_t> widths{ };
+    std::string text{ };
 };
 
 struct Limits
@@ -61,6 +65,7 @@ struct Analysis
     std::string diagnostic;
     std::optional<Offset> errorBit;
     std::deque<Node> nodes;
+    Offset extraMetadata = 0;
     Offset omitted = 0, frames = 0, expected = 0;
     Bytes preview;
     Offset consumed = 0, logicalBits = 0, reserved = 0, decoded = 0, delivered = 0, verified = 0;

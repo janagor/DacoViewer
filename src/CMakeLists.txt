@@ -11,7 +11,7 @@ target_link_libraries(dacoviewer_native PUBLIC dacoviewer::core PRIVATE DACOVIEW
 if(DACOVIEWER_WITH_DACOEXEC)
   target_link_libraries(dacoviewer_core PRIVATE dacoexec::dacoexec)
   target_compile_definitions(dacoviewer_core PRIVATE DACOVIEWER_CODEC)
-  target_sources(dacoviewer_core PRIVATE codecs/rle.cpp)
+  target_sources(dacoviewer_core PRIVATE codecs/rle.cpp codecs/inflate.cpp)
 endif()
 find_package(Threads REQUIRED)
 target_link_libraries(dacoviewer_native PRIVATE Threads::Threads)

@@ -220,3 +220,40 @@ TEST_CASE("deterministic bit mutations agree across file and memory sources")
     }
     std::filesystem::remove(path);
 }
+
+#ifdef DACOVIEWER_CODEC
+namespace dacoviewer {
+void decodeDeflate(Source &, Analysis &, const Limits &, std::stop_token);
+}
+TEST_CASE("two fixed blocks preserve overlapping match coordinates")
+{
+    for (size_t page : { 1u, 5u, 32u }) {
+        Memory source(bytes({ 0x72, 4, 0x0c, 8, 0 }));
+        Analysis result;
+        Limits limits;
+        limits.page = page;
+        decodeDeflate(source, result, limits, { });
+        REQUIRE(result.status == Status::Complete);
+        CHECK(result.preview == bytes({ 65, 65, 65, 65 }));
+        CHECK(result.verified == 0);
+        CHECK(result.blocks == 2);
+        unsigned packets = 0;
+        for (auto &node : result.nodes) {
+            if (node.label == "Literal") {
+                ++packets;
+                CHECK(node.bits == Range{ 3, 11 });
+                CHECK(node.output == Range{ 0, 1 });
+            }
+            if (node.label == "Match") {
+                ++packets;
+                CHECK(node.bits == Range{ 21, 33 });
+                CHECK(node.codeBits == Range{ 21, 28 });
+                CHECK(node.distanceBits == Range{ 28, 33 });
+                CHECK(node.output == Range{ 1, 4 });
+                CHECK(node.dependency == Range{ 0, 3 });
+            }
+        }
+        CHECK(packets == 2);
+    }
+}
+#endif
