@@ -55,6 +55,7 @@ struct Limits
     size_t frame = 16 << 20, preview = 1 << 20, records = 100000, metadata = 32 << 20;
     size_t page = 65536;
     unsigned quota = 128;
+    bool observe = true;
 };
 
 struct Analysis
@@ -66,7 +67,7 @@ struct Analysis
     std::optional<Offset> errorBit;
     std::deque<Node> nodes;
     Offset extraMetadata = 0;
-    Offset omitted = 0, frames = 0, expected = 0;
+    Offset firstOmitted = 0, omitted = 0, frames = 0, expected = 0;
     Bytes preview;
     Offset consumed = 0, logicalBits = 0, reserved = 0, decoded = 0, delivered = 0, verified = 0;
     Offset validatedFrames = 0, blocks = 0, members = 0;

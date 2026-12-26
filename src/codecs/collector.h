@@ -17,12 +17,22 @@ struct Collector
     size_t count = 0;
     bool invalid = false;
     uint64_t next = 1;
+    std::stop_token stop;
+    size_t remaining = SIZE_MAX;
+    uint64_t dropped = 0;
     trace::control operator()(const trace::event &event) noexcept
     {
         if (event.sequence_ != next++ || count == entries.size()) {
             invalid = true;
             return trace::control::cancel;
         }
+        if (stop.stop_requested())
+            return trace::control::cancel;
+        if (!remaining) {
+            dropped = event.sequence_;
+            return trace::control::suppress;
+        }
+        --remaining;
         auto &slot = entries[count++];
         slot.event = event;
         if (auto *table = std::get_if<trace::table>(&slot.event.data_)) {

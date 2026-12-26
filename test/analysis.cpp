@@ -257,3 +257,24 @@ TEST_CASE("two fixed blocks preserve overlapping match coordinates")
     }
 }
 #endif
+#ifdef DACOVIEWER_CODEC
+TEST_CASE("trace suppression preserves decoded semantics")
+{
+    for (bool observe : { false, true }) {
+        Memory source(bytes({ 0x72, 4, 0x0c, 8, 0 }));
+        Analysis result;
+        Limits limits;
+        limits.page = 1;
+        limits.records = 2;
+        limits.observe = observe;
+        decodeDeflate(source, result, limits, { });
+        REQUIRE(result.status == Status::Complete);
+        CHECK(result.preview == bytes({ 65, 65, 65, 65 }));
+        CHECK(result.verified == 0);
+        CHECK(result.consumed == 5);
+        CHECK(result.nodes.size() <= 2);
+        CHECK(result.firstOmitted == (observe ? 3 : 0));
+        CHECK((result.omitted > 0) == observe);
+    }
+}
+#endif

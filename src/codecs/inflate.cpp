@@ -100,14 +100,27 @@ void inflate(Source &source, Analysis &a, const Limits &limits, std::stop_token 
     if (auto error = reset.error_if())
         return codecError(a, *error);
     Translator translator;
+    collector->stop = stop;
+    collector->remaining = std::min(limits.records, limits.metadata / (sizeof(Node) + 160));
     drive(source, a, limits, stop, *codec,
           [&](auto input, bool final, auto output, unsigned quota) {
+              if (!limits.observe)
+                  return codec->step(input, final, output, std::min(quota, 16u));
               collector->count = 0;
               auto result = codec->step(input, final, output, std::min(quota, 16u), *collector);
               for (size_t i = 0; i < collector->count; ++i)
                   translator.append(collector->entries[i].event, a, limits);
               return result;
           });
+    auto observation = codec->observation();
+    a.omitted += observation.omitted_ + (collector->dropped ? 1 : 0);
+    a.firstOmitted = collector->dropped ? collector->dropped : observation.first_omitted_;
+    if (observation.error_) {
+        auto cancelled = a.status == Status::Cancelled;
+        codecError(a, *observation.error_);
+        if (cancelled)
+            a.status = Status::Cancelled;
+    }
     if (collector->invalid)
         a.fail(Status::Internal, "Unexpected decoder event sequence");
     for (auto &node : a.nodes)
