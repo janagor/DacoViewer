@@ -249,13 +249,29 @@ void framed(Source &source, Inspection &s, Policy policy)
     auto maxFrames = std::min<size_t>(s.limits.metadata / sizeof(Boundaries::Boundary), 65536);
     // One transition per step prevents two complete frames from collapsing
     // into the same cumulative progress report.
-    drive(source, a, s.limits, s.stop, *decoder, [&](auto input, bool final, auto page, unsigned) {
+    // Selection scans establish boundaries and diagnostics only. A failed
+    // lookup must never publish the concatenated stream as the selection.
+    Analysis index;
+    auto &scan = s.limits.unit ? index : a;
+    auto budget = s.limits;
+    if (s.limits.unit)
+        budget.preview = 0;
+    drive(source, scan, budget, s.stop, *decoder, [&](auto input, bool final, auto page, unsigned) {
         auto result = decoder->step(input, final, page, 1);
         auto p = decoder->progress();
         if (p.frames_ > frames.ends.size() && frames.ends.size() < maxFrames)
             frames.ends.push_back({ p.input_bytes_, p.decoded_bytes_ });
         return result;
     });
+    if (s.limits.unit) {
+        a.consumed = index.consumed;
+        a.logicalBits = index.logicalBits;
+        a.status = index.status;
+        a.diagnostic = std::move(index.diagnostic);
+        a.errorBit = index.errorBit;
+        a.code = index.code;
+        a.field = index.field;
+    }
     if (a.status == Status::Io || a.status == Status::Pending || a.status == Status::Internal
         || !s.active())
         return;
@@ -279,8 +295,8 @@ void framed(Source &source, Inspection &s, Policy policy)
         return a.fail(Status::Invalid, "Invalid stream extent");
     // Reserve the first pass against the same output budget. A fresh
     // decoder session gives this unit its own integrity prefix.
-    auto budget = s.limits;
-    budget.output -= a.delivered;
+    budget.preview = s.limits.preview;
+    budget.output -= index.delivered;
     policy.max_output_bytes_ = budget.output;
     Analysis child;
     child.format = a.format;
@@ -295,11 +311,14 @@ void framed(Source &source, Inspection &s, Policy policy)
     a.stats.plain = child.stats.plain;
     a.delivered = child.delivered;
     a.decoded = child.decoded;
+    a.reserved = child.reserved;
     a.verified = child.verified;
     a.blocks = child.blocks;
     a.validatedFrames = child.validatedFrames;
     a.description = unit.label;
     if (child.status != Status::Complete) {
+        a.code = child.code;
+        a.field = child.field;
         a.fail(child.status, child.diagnostic,
                child.errorBit ? std::optional(*child.errorBit + unit.bits.begin) : std::nullopt);
         return;

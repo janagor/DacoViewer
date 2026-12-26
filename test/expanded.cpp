@@ -585,3 +585,28 @@ TEST_CASE("Mixed QOI opcodes link exact samples and reject malformed packets")
     Memory truncated(bytes);
     CHECK(analyze(truncated).status == Status::Truncated);
 }
+TEST_CASE("A failed frame selection never publishes the concatenation")
+{
+    for (auto format : { Format::Zstd, Format::Xz }) {
+        auto bytes = vectorBytes(format == Format::Zstd ? "frames.zst" : "streams.xz");
+        for (auto ordinal : { 3u, 2u }) {
+            if (ordinal == 2)
+                bytes[bytes.size() - (format == Format::Zstd ? 4 : 28)] ^= Byte{ 1 };
+            Limits limits;
+            limits.unit = ordinal;
+            Memory file(bytes);
+            auto result = analyze(file, format, limits);
+            REQUIRE(result.status == (ordinal == 2 ? Status::Integrity : Status::Limit));
+            CHECK(result.unit == 0);
+            CHECK(result.consumed > 0);
+            CHECK(result.preview.empty());
+            CHECK(result.delivered == 0);
+            CHECK(result.decoded == 0);
+            CHECK(result.reserved == 0);
+            CHECK(result.verified == 0);
+            CHECK(result.stats.plain.count == 0);
+            CHECK(result.stats.wire.count == bytes.size());
+            CHECK(std::ranges::all_of(result.nodes, [](auto &n) { return !n.output.length(); }));
+        }
+    }
+}
