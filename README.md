@@ -61,7 +61,10 @@ are counted. The file cache holds up to 128 pages of 64 KiB each.
    to read sampled coordinates and RGBA values. Its zlib stream spans
    two IDAT bodies. Decoded samples retain the image's original depth.
    For TIFF pages and GIF frames use **Inspect selection** to change the
-   initial page or frame. Open [sample.flac](test/corpus/sample.flac)
+   initial page or frame. With [frames.zst](test/corpus/frames.zst) or
+   [streams.xz](test/corpus/streams.xz), choose the second stream and
+   **Inspect selection** to verify its four bytes independently of the
+   unchecked first stream. Open [sample.flac](test/corpus/sample.flac)
    for the per-channel waveform and select a channel to see signed extrema.
 3. Choose **Raw LZMA1**, open [raw1](test/corpus/raw1), set the dictionary
    to 4096 bytes, keep lc 3, lp 0 and pb 2, leave output size blank and
@@ -72,8 +75,10 @@ The twelve added families use a bounded input snapshot up to 32 MiB on
 desktop or 16 MiB in a browser. The desktop 512 MiB setting does not
 increase that snapshot limit. Raster samples or one GIF canvas are capped
 at 16 MiB, and preview images fit within 112 × 112 pixels. Dictionary and
-window limits are 16 MiB. GIF replay, TAR scans and solid-folder decoding
-charge skipped data to the work budget. An oversized sample may yield
+window limits are 16 MiB. Wrapped TAR temporarily expands up to 32 MiB.
+Selecting a Zstandard frame or XZ stream charges both the initial scan
+and the selected output to the same output budget. GIF replay, TAR scans
+and solid-folder decoding charge skipped data to the work budget. An oversized sample may yield
 only metadata or a limit diagnostic. Browser and Linux builds share the
 same profiles. Their memory limits can lead to different results.
 

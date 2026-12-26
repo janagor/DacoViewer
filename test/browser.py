@@ -477,10 +477,14 @@ def run(engine, url):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 2 and sys.argv[2] not in ("firefox", "chromium"):
+        sys.exit("Expected firefox or chromium")
     directory = Path(sys.argv[1] if len(sys.argv) > 1 else "out/build/wasm").resolve()
     server = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=directory))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     with sync_playwright() as playwright:
         for engine in (playwright.firefox, playwright.chromium):
+            if len(sys.argv) > 2 and engine.name != sys.argv[2]:
+                continue
             run(engine, f"http://127.0.0.1:{server.server_port}/dacoviewer.html")
     server.shutdown()

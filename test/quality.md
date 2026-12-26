@@ -118,11 +118,16 @@ ImageMagick 7.1.2, zstd 1.5.7, Brotli 1.2.1, FLAC 1.5.0 and 7-Zip
 explicitly. Regeneration intentionally creates duplicate ZIP names.
 The script and tools are optional when using the checked-in bytes.
 
-The snapshots use [vectors.h](vectors.h). Twenty-five vectors cover all
+The snapshots use [vectors.h](vectors.h). Thirty-five vectors cover all
 new families with ordinal selections and explicit raw parameters. They
 include both descriptor signatures, gzip and bzip2 TAR wrappers, BigTIFF,
-multiple TIFF compression modes, Adam7, XZ checks and filters, and a
-solid 7z folder. The fault tests mutate four deterministic positions in
+multiple TIFF compression modes, Adam7, XZ checks and filters, and
+both Copy and solid 7z folders. [Reference snapshots](semantic.inc) check
+the selected ordinal, verification extent, bit accounting and sample
+bytes, plus the first node, units, packets and integrity spans in both
+native and Wasm builds. These regression records were captured from the
+native reader and are complemented by direct assertions on independently
+constructed files. The fault tests mutate four deterministic positions in
 each file and compare the paged and memory-source results. The expanded
 libFuzzer target uses both detection and explicit mode dispatch.
 
@@ -142,26 +147,29 @@ ctest --test-dir out/build/expanded-thread --output-on-failure -R 'rapid|interru
 ```
 
 The two core presets each passed 22 checks. Both codec-enabled Qt builds
-passed 54 checks, including the offscreen viewer and model tests. ASan
-and UBSan with fuzz smoke tests passed 57 checks. The four targeted
+passed 63 checks, including the offscreen viewer and model tests. ASan
+and UBSan with fuzz smoke tests passed 66 checks. The four targeted
 TSan checks passed. QML lint, QDoc and an
 offscreen launch of the installed binary passed. GCC reported LP64 cast
 warnings and a potential null dereference in the installed FLAC header
 at the checked PCM geometry lookup. The sanitizer runs found no fault.
 
 The [browser test](browser.py) ran the worker corpus offline in each
-browser. It also checked the Qt file picker, selected the second ZIP64
-entry, matched the DEFLATE records and decoded bytes, and measured the
-rendered PNG, QOI and waveform colors. No post-start requests were
-recorded. The expansion test reached a worker heap of 29,229,056 bytes
+browser. Append `firefox` or `chromium` after the build directory to run
+one engine at a time. The test also checked the Qt file picker, switched
+between both ZIP64 entries, applied raw LZMA settings, selected manual
+wrappers, cancelled a solid 7z decode with an 8 MiB prefix, matched
+DEFLATE records and decoded bytes, and measured the rendered PNG, QOI
+and waveform colors. No post-start requests were
+recorded. The expansion test reached a worker heap of 29,360,128 bytes
 and a sampled stack of 10,176 bytes. Ten further small reopens left
 the heap size unchanged. Larger inputs may require more storage than
 these fixtures.
 
 | Browser | Startup | First page on a repeated open | Cancel response |
 | --- | --- | --- | --- |
-| Firefox 162.0.1 | 1068 ms | 1 ms | 12 ms |
-| Chromium 161.0.8219.4 | 854 ms | 0.7 ms | 12.1 ms |
+| Firefox 162.0.1 | 742 ms | <1 ms | 12 ms |
+| Chromium 161.0.8219.4 | 645 ms | 0.7 ms | 12.1 ms |
 
 Linux visible-window interaction, other native platforms, mobile browsers
 and cross-version compatibility outside the recorded toolchains remain

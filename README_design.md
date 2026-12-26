@@ -55,8 +55,21 @@ the chosen entry or page. A GIF selection scans the animation to verify
 the trailer. Later 7z entries can require a complete solid-folder pass.
 The public 7z reader exposes the folder size and coder chain but no exact
 packed offsets per file. Its file node encloses the archive. Wrapped
-TAR entries also share a compressed range. Work never extracts files
-or follows archive links.
+TAR entries also share a compressed range. The gzip or bzip2 reader first
+decodes and validates the wrapper under a 32 MiB expansion ceiling. The
+plain TAR reader then indexes these bytes. Each field describes its
+logical offset and preserves the physical enclosing source. Original
+header path and size, individual pax records and effective entry values
+remain separate. Work never extracts files or follows archive links.
+
+Zstandard and XZ record cumulative output offsets on decoder frame
+transitions. Structural readers independently walk the wire layout and
+publish a selectable unit only when its end agrees with the decoder.
+Skippable Zstandard frames and XZ padding carry no selection number.
+At most 65,536 transition records fit within the metadata allowance.
+Selection repeats the bounded scan and runs a fresh decoder on the chosen
+slice with the remaining output allowance. This isolates verification of a
+later checksummed stream even when the initial stream lacks a checksum.
 
 One level of nested DEFLATE inspection is available for selected compressed
 ZIP files and PNG IDAT sequences. Child output consumes the remaining
@@ -64,8 +77,9 @@ output allowance. Child records use at most half the remaining record
 slots before translation. Split fields become physical fragments, omitting
 any exact output claim for an individual fragment. PNG filtered scanline
 bytes have no direct output link to the reconstructed samples.
-Unsupported detail stays unavailable. Framing totals use proven traced
-leaves, so structural readers can leave all bits uncategorized.
+Nested framing totals use traced leaves, with sequence and membership
+retained across physical fragments. QOI opcodes contribute their own
+packet spans. Other unproven fields stay uncategorized.
 
 Protocol version 2 compares registry sizes at startup. Every open carries
 the selection and raw decoder parameters. Wire offsets remain binary 64-bit values. The optional raw output length
