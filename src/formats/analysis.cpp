@@ -4,6 +4,40 @@
 
 namespace dacoviewer {
 void scanDrl(Source &, Analysis &, const Limits &, std::stop_token);
+#ifdef DACOVIEWER_CODEC
+void decodeDrl(Source &, Analysis &, const Limits &, std::stop_token);
+void reconcile(Analysis &a)
+{
+    if (a.status == Status::Complete
+        && (a.expected != a.delivered || a.delivered != a.verified || a.validatedFrames != a.frames
+            || a.consumed != a.size)) {
+        a.verified = 0;
+        return a.fail(Status::Internal, "Decoder and structural index disagree");
+    }
+    for (auto &node : a.nodes) {
+        if (node.kind == Kind::Packet && node.output.end <= a.verified) {
+            node.mapping = Mapping::Exact;
+            node.verified = true;
+        }
+    }
+}
+#endif
+void inspectDrl(Source &source, Analysis &a, const Limits &limits, std::stop_token stop)
+{
+    scanDrl(source, a, limits, stop);
+#ifdef DACOVIEWER_CODEC
+    if (a.status == Status::Cancelled || a.status == Status::Io || a.status == Status::Pending)
+        return;
+    auto structure = a.status;
+    auto message = std::move(a.diagnostic);
+    auto bit = a.errorBit;
+    decodeDrl(source, a, limits, stop);
+    if (structure != Status::Structure && a.status != Status::Cancelled && a.status != Status::Io
+        && a.status != Status::Integrity)
+        a.fail(structure, std::move(message), bit);
+    reconcile(a);
+#endif
+}
 Offset Analysis::add(Node node, const Limits &limits)
 {
     if (nodes.size() >= limits.records || nodes.size() >= limits.metadata / (sizeof(Node) + 128)) {
@@ -33,7 +67,7 @@ void raw(Source &, Analysis &result, const Limits &limits, std::stop_token)
 std::span<const Descriptor> formats()
 {
     static constexpr Descriptor descriptors[] = {
-        { Format::Drl, "DRL1", drl, scanDrl },
+        { Format::Drl, "DRL1", drl, inspectDrl },
         { Format::Raw, "Raw", [](std::span<const Byte>) { return true; }, raw }
     };
     return descriptors;
@@ -77,8 +111,12 @@ Analysis analyze(Source &source, Format format, const Limits &limits, std::stop_
             result.fail(Status::Unsupported, "Structure unavailable");
         break;
     }
-    if (!source.valid())
+    if (!source.valid()) {
+        result.verified = 0;
+        result.preview.clear();
+        result.nodes.clear();
         result.fail(Status::Io, "Source changed");
+    }
     return result;
 }
 } // namespace dacoviewer

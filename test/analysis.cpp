@@ -117,3 +117,35 @@ TEST_CASE("bounded decoder drains and preserves verified prefixes")
     CHECK(a.status == Status::Cancelled);
 }
 #endif
+
+#ifdef DACOVIEWER_CODEC
+namespace dacoviewer {
+void reconcile(Analysis &);
+}
+TEST_CASE("verified packet links require matching structural and decoder counts")
+{
+    auto data = example();
+    Limits limits;
+    limits.frame = 4;
+    auto result = inspect(data, limits);
+    REQUIRE(result.status == Status::Complete);
+    CHECK(result.nodes.at(7).bits == Range{ 168, 184 });
+    CHECK(result.nodes.at(7).mapping == Mapping::Exact);
+    data[17] ^= Byte{ 1 };
+    auto bad = inspect(data, limits);
+    CHECK(bad.status == Status::Integrity);
+    CHECK(bad.nodes.at(7).mapping != Mapping::Exact);
+    CHECK(bad.verified == 0);
+    auto two = example();
+    two.insert(two.begin() + 23, data.begin() + 8, data.begin() + 23);
+    auto partial = inspect(two, limits);
+    CHECK(partial.status == Status::Integrity);
+    CHECK(partial.verified == 4);
+    CHECK(partial.frames == 2);
+    Analysis mismatch;
+    mismatch.status = Status::Complete;
+    mismatch.size = 4;
+    reconcile(mismatch);
+    CHECK(mismatch.status == Status::Internal);
+}
+#endif
