@@ -1,98 +1,34 @@
-# Design Choices
+# Architecture
 
-This template starts a C++ project with safe, modern defaults. Each choice
-below explains *why*, so you can keep it, swap it, or turn it off.
+The C++20 engine takes a fixed-size source via `dacoviewer::analyze`. Memory,
+native files and checked slices implement the same positional read interface.
+A caller owns its source for the entire call. Native file reads validate
+size and modification time. A same-size edit with an unchanged timestamp
+can evade detection. Reopen after editing a file externally.
 
-## Goals
+Nodes have session-local IDs, parent IDs, half-open wire bit intervals and
+half-open decoded byte intervals. The first consumed bit of each wire byte
+is ordinal zero. The order field distinguishes LSB and MSB traversal.
+Selection uses physical bit masks. DRL1 packet intervals are proposed until
+verified. DEFLATE events describe actual expansion including history
+references. Exact placement and integrity are independent.
 
-1. Catch bugs at compile time, not in production.
-2. Stay portable across GCC, Clang, MSVC, and Emscripten.
-3. Work the same way as a top-level project or as a subdirectory dependency.
+Only the native worker accesses files and codecs. It retains one coalesced
+open request, four page requests and up to four replies. It publishes the
+first page and one final immutable analysis snapshot, followed by requested
+pages. This implementation streams file and codec I/O but publishes metadata
+as one bounded snapshot. Qt indexes that snapshot on the GUI thread.
+Opening a new file revokes old messages by generation. File pages are
+64 KiB with a 128-page native cache and eight display pages. Input rows
+use a 64 MiB sliding window with explicit offset navigation.
 
-## Layout
+The default preview is 1 MiB. Histograms include delivered bytes beyond that
+preview. Ratios divide counted wire bytes by delivered bytes. Displayed
+framing and packet categories exclude parent scopes and history references.
+Omitted or unparsed regions remain unknown. Replay repeats the bounded
+analysis from the beginning with a later retention threshold. DRL1 stores
+sparse frame boundaries every 64 frames, up to 4096 entries.
 
-| File | Role |
-| --- | --- |
-| `CMakeLists.txt` | Top-level wiring. |
-| `ProjectOptions.cmake` | All `myproject_*` options and setup macros. |
-| `Dependencies.cmake` | CPM package fetch, gated by `if(NOT TARGET ...)`. |
-| `cmake/*.cmake` | One concern per file (warnings, sanitizers, hardening, ...). |
-
-`PROJECT_IS_TOP_LEVEL` flips defaults: strict when you own the build, quiet
-when you are a dependency.
-
-## C++ standard
-
-C++23, set only if a parent project has not chosen one. `CMAKE_CXX_EXTENSIONS`
-is off so the standard flag is `-std=c++23`, not `-std=gnu++23`. This avoids
-`-Wpedantic` conflicts with precompiled headers.
-
-## Warnings
-
-`cmake/CompilerWarnings.cmake` enables a curated set per compiler — `/W4`
-plus extras on MSVC, and `-Wall -Wextra -Wshadow -Wconversion -Wpedantic ...`
-on GCC/Clang. Top-level builds add `-Werror` / `/WX`. Source:
-[cppbestpractices](https://github.com/lefticus/cppbestpractices/blob/master/02-Use_the_Tools_Available.md).
-
-## Sanitizers
-
-ASan and UBSan are on by default for top-level GCC/Clang builds when a link
-probe shows them working. TSan, LSan, and MSan are off — they conflict with
-each other and MSan needs an instrumented standard library. Emscripten and
-MSVC skip the sanitizer pass.
-
-## Hardening
-
-`cmake/Hardening.cmake` adds `_FORTIFY_SOURCE=3` (release builds),
-`_GLIBCXX_ASSERTIONS`, `-fstack-protector-strong`, `-fcf-protection`, and
-`-fstack-clash-protection` when supported. MSVC gets `/sdl /DYNAMICBASE
-/guard:cf /NXCOMPAT /CETCOMPAT`. When no full sanitizer is active, the UBSan
-minimal runtime is layered on top.
-
-## Static analysis
-
-clang-tidy and cppcheck run as part of the build, on by default at top level.
-They are separate options because one tool may not be installed in every
-environment.
-
-## Link-time optimization
-
-IPO/LTO is on by default at top level. It is gated through
-`check_ipo_supported` so unsupported toolchains skip it.
-
-## Dependencies
-
-[CPM](https://github.com/cpm-cmake/CPM.cmake) fetches sources at configure
-time. Each package is gated by `if(NOT TARGET ...)`, so a parent project can
-supply its own version. `SYSTEM YES` silences warnings from third-party
-headers. Default set: fmt, spdlog, Catch2, CLI11, FTXUI, lefticus/tools.
-
-## Testing
-
-* `test/tests.cpp` — Catch2 unit tests.
-* `test/constexpr_tests.cpp` — the same checks at compile time, so bugs
-  become build errors.
-* `fuzz_test/` — libFuzzer harness, auto-enabled when ASan/TSan/UBSan and
-  libFuzzer are all available.
-
-## Targets and packaging
-
-`myproject_options` and `myproject_warnings` are `INTERFACE` libraries that
-hold flags. Real targets link them to inherit the configuration without
-touching global state. `CPack` package names embed compiler, version, and
-short Git SHA, so a binary maps to one build.
-
-## Defaults for daily use
-
-The default build type is `RelWithDebInfo` — debuggable and fast.
-`compile_commands.json` is always exported, for editors and clang tooling.
-
-## Changing the defaults
-
-Every knob is a CMake option named `myproject_ENABLE_<feature>`. Flip it on
-the configure line, for example:
-
-    cmake -B build -S . -Dmyproject_ENABLE_CLANG_TIDY=OFF
-
-The `myproject_` prefix is the placeholder the rename workflow replaces, so
-renaming the project is one search-and-replace.
+The [worker benchmark](benchmarks/README.md) measures latency and process
+memory separately from policy limits. Metadata accounting estimates per-node
+storage including index overhead. It is not a process memory ceiling.

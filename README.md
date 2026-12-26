@@ -37,3 +37,15 @@ are counted. The file cache holds up to 128 pages of 64 KiB each.
 
 Decoded data can be provisional until its trailer is checked. An invalid
 second gzip member preserves the verified prefix of the first.
+
+Use Statistics to compare wire and delivered entropy. Previous, Next and
+Play step through retained packets. Enter an offset and choose Replay here
+to retain later detail. The 512 MiB checkbox explicitly increases the input
+and output caps. Compare runs four sequential DRL1 and zlib experiments
+for local files up to 1 MiB and retains only round-trip-checked wire bytes.
+Selecting an experiment opens its encoding. Reopen returns to the original.
+
+See [dependency setup](README_dependencies.md), [design](README_design.md)
+and [quality checks](test/quality.md). The Linux install expects the same
+Qt runtime, platform plugin and QML imports available at build time.
+Windows and macOS have unverified build presets.

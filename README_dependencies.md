@@ -1,192 +1,33 @@
-## Dependencies
+# Dependencies
 
-Note about install commands:
-- for Windows, we use [choco](https://chocolatey.org/install).
-- for macOS, we use [brew](https://brew.sh/).
-- In case of an error in cmake, make sure that the dependencies are on the PATH.
+The engine builds with CMake 3.29 and a C++20 compiler. Native scheduling
+uses standard threads. Tests require Catch2 3. The application requires
+Qt Quick, QML and Quick Controls from Qt 6.8 or newer, plus Qt Test for
+model checks. Linux validation used Qt 6.11.0, GCC 15.3 and Clang 22.1.5.
 
+## Optional codec package
 
-### Too Long, Didn't Install
+The supported local revision is
+`17f8785bf31492efd719e5484ebb70156cda5133`. Set DACOEXEC_SRC to an existing
+checkout. Version 0.0.2 alone does not identify the API.
 
-This is a really long list of dependencies, and it's easy to mess up. That's why:
-
-#### Docker
-We have a Docker image that's already set up for you. See the [Docker instructions](./README_docker.md).
-
-#### Setup-cpp
-
-We have [setup-cpp](https://github.com/aminya/setup-cpp) that is a cross-platform tool to install all the compilers and dependencies on the system.
-
-Please check [the setup-cpp documentation](https://github.com/aminya/setup-cpp) for more information.
-
-For example, on Windows, you can run the following to install llvm, cmake, ninja, ccache, and cppcheck.
-```ps1
-# windows example (open shell as admin)
-curl -LJO "https://github.com/aminya/setup-cpp/releases/download/v0.5.7/setup_cpp_windows.exe"
-./setup_cpp_windows --compiler llvm --cmake true --ninja true --ccache true --cppcheck true
-
-RefreshEnv.cmd # reload the environment
+```sh
+mkdir -p out
+export DACOEXEC_PREFIX="$PWD/out/dacoexec/install"
+git -C "$DACOEXEC_SRC" rev-parse HEAD >out/dacoexec-revision.txt
+cmake -S "$DACOEXEC_SRC" -B out/dacoexec/core -G Ninja \
+  -Ddacoexec_INSTALL=ON -Ddacoexec_BUILD_TESTS=OFF -Ddacoexec_BUILD_CLI=OFF \
+  -Ddacoexec_BUILD_EXECUTION=OFF -Ddacoexec_BUILD_BENCHMARKS=OFF -Ddacoexec_BUILD_FUZZ_TESTS=OFF
+cmake --install out/dacoexec/core --prefix "$DACOEXEC_PREFIX"
+cmake -S "$DACOEXEC_SRC/test/cmake/strict" -B out/dacoexec/probe -G Ninja \
+  -DCMAKE_PREFIX_PATH="$DACOEXEC_PREFIX"
+cmake --build out/dacoexec/probe
+ctest --test-dir out/dacoexec/probe --output-on-failure --no-tests=error
+clang++ -std=c++20 -I"$DACOEXEC_PREFIX/include" "$DACOEXEC_SRC/test/mutation/encoder.cpp" \
+  -o out/dacoexec/encoder
+out/dacoexec/encoder
 ```
 
-### Necessary Dependencies
-1. A C++ compiler that supports C++17.
-See [cppreference.com](https://en.cppreference.com/w/cpp/compiler_support)
-to see which features are supported by each compiler.
-The following compilers should work:
-
-  * [gcc 7+](https://gcc.gnu.org/)
-	<details>
-	<summary>Install command</summary>
-
-	- Debian/Ubuntu:
-
-			sudo apt install build-essential
-
-	- Windows:
-
-			choco install mingw -y
-
-	- MacOS:
-
-			brew install gcc
-	</details>
-
-  * [clang 6+](https://clang.llvm.org/)
-	<details>
-	<summary>Install command</summary>
-
-	- Debian/Ubuntu:
-
-			bash -c "$(wget -O - https://apt.llvm.org/llvm.sh)"
-
-	- Windows:
-
-		Visual Studio 2019 ships with LLVM (see the Visual Studio section). However, to install LLVM separately:
-
-			choco install llvm -y
-
-		llvm-utils for using external LLVM with Visual Studio generator:
-
-			git clone https://github.com/zufuliu/llvm-utils.git
-			cd llvm-utils/VS2017
-			.\install.bat
-
-	- MacOS:
-
-			brew install llvm
-	</details>
-
-  * [Visual Studio 2019 or higher](https://visualstudio.microsoft.com/)
-	<details>
-	<summary>Install command + Environment setup</summary>
-
-	On Windows, you need to install Visual Studio 2019 because of the SDK and libraries that ship with it.
-
-  	Visual Studio IDE - 2019 Community (installs Clang too):
-
-  	  	choco install -y visualstudio2019community --package-parameters "add Microsoft.VisualStudio.Workload.NativeDesktop --includeRecommended --includeOptional --passive --locale en-US"
-
-	Put MSVC compiler, Clang compiler, and vcvarsall.bat on the path:
-
-			choco install vswhere -y
-			refreshenv
-
-			# change to x86 for 32bit
-			$clpath = vswhere -products * -latest -prerelease -find **/Hostx64/x64/*
-			$clangpath = vswhere -products * -latest -prerelease -find **/Llvm/bin/*
-			$vcvarsallpath =  vswhere -products * -latest -prerelease -find **/Auxiliary/Build/*
-
-			$path = [System.Environment]::GetEnvironmentVariable("PATH", "User")
-			[Environment]::SetEnvironmentVariable("Path", $path + ";$clpath" + ";$clangpath" + ";$vcvarsallpath", "User")
-			refreshenv
-
-	</details>
-
-
-2. [CMake 3.21+](https://cmake.org/)
-	<details>
-	<summary>Install Command</summary>
-
-	- Debian/Ubuntu:
-
-			sudo apt-get install cmake
-
-	- Windows:
-
-			choco install cmake -y
-
-	- MacOS:
-
-			brew install cmake
-
-	</details>
-
-### Optional Dependencies
-#### C++ Tools
-  * [Doxygen](http://doxygen.nl/)
-	<details>
-	<summary>Install Command</summary>
-
-	- Debian/Ubuntu:
-
-			sudo apt-get install doxygen
-			sudo apt-get install graphviz
-
-	- Windows:
-
-			choco install doxygen.install -y
-			choco install graphviz -y
-
-	- MacOS:
-
-			brew install doxygen
-	 		brew install graphviz
-
-	</details>
-
-
-  * [ccache](https://ccache.dev/)
-	<details>
-	<summary>Install Command</summary>
-
-	- Debian/Ubuntu:
-
-			sudo apt-get install ccache
-
-	- Windows:
-
-			choco install ccache -y
-
-	- MacOS:
-
-			brew install ccache
-
-	</details>
-
-
-  * [Cppcheck](http://cppcheck.sourceforge.net/)
-	<details>
-	<summary>Install Command</summary>
-
-	- Debian/Ubuntu:
-
-			sudo apt-get install cppcheck
-
-	- Windows:
-
-			choco install cppcheck -y
-
-	- MacOS:
-
-			brew install cppcheck
-
-	</details>
-
-
-  * [include-what-you-use](https://include-what-you-use.org/)
-	<details>
-	<summary>Install Command</summary>
-
-	Follow instructions here:
-	https://github.com/include-what-you-use/include-what-you-use#how-to-install
-	</details>
+The package is discovered privately. No dacoexec sources or fixture files
+are bundled. No license was identified in the tested checkout. Obtain
+permission before redistribution and review Qt licensing for your build.

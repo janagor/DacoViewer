@@ -47,3 +47,20 @@ counts from gcovr 8.4 include compiler-generated exception paths.
 | file.cpp | 47 / 74 |
 | worker.cpp | 54 / 109 |
 | Total | 426 / 765 |
+
+The extended Linux configuration passed CTest on both debug and optimized
+Clang and GCC. Qt's offscreen software backend exercised actual QML window
+creation and file reopening. The installed application passed the same
+walkthrough from outside the source tree. The thread-sanitized rapid reopen
+test passed separately. The installed dacoexec consumer passed 60/60 tests
+and its standalone native encoder fixture. The cursor, DRL1, probe,
+raw DEFLATE and gzip libFuzzer runs each completed 901 seconds without
+a reported failure at the respective format integration points.
+
+[The portable corpus](snapshot.cpp) uses four known-answer streams with
+one-byte, seven-byte and whole-file reads. The final output byte maps to
+different wire bits in each wrapper. Run `ctest -R corpus.v1` from the codec
+build tree. Run `dacoviewer --test-viewer` in a GUI test build for a real
+worker and file exercise. No Windows, macOS or manual visible-window
+qualification is claimed.
+The expanded nine-site manifest killed all nine mutants in a separate clean run.
