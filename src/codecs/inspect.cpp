@@ -36,7 +36,6 @@ void Inspection::publish(Wire data)
     auto retained = data.first(std::min(limits.preview - a.preview.size(), data.size()));
     a.preview.insert(a.preview.end(), retained.begin(), retained.end());
     a.delivered += data.size();
-    a.decoded = a.delivered;
 }
 Offset Inspection::number(size_t at, size_t count, bool big) const
 {

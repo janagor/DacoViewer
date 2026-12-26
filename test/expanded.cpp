@@ -205,6 +205,15 @@ TEST_CASE("Expanded formats agree across file pages and memory after determinist
             REQUIRE(first.status == next.status);
             CHECK(first.preview == next.preview);
             CHECK(first.verified == next.verified);
+            if (first.format == Format::Tar || first.format == Format::TarGzip
+                || first.format == Format::TarBzip || first.format == Format::Gif
+                || first.format == Format::Tiff || first.format == Format::Zip
+                || first.format == Format::SevenZip) {
+                CHECK(first.consumed == next.consumed);
+                CHECK(first.logicalBits == next.logicalBits);
+                CHECK(first.reserved == next.reserved);
+                CHECK(first.decoded == next.decoded);
+            }
             CHECK(next.verified <= next.delivered);
             CHECK(next.stats.plain.count == next.delivered);
             CHECK(next.thumbnail == first.thumbnail);
@@ -649,4 +658,61 @@ TEST_CASE("QOI end markers begin only after all declared pixels")
                 CHECK(fieldAt(a, "Partial end marker", 22, 4).kind == Kind::Field);
         }
     }
+}
+TEST_CASE("Decoder progress distinguishes wire streams from selected payloads")
+{
+    Limits l;
+    l.unit = 1;
+    for (auto format : { Format::Tar, Format::Gif, Format::TarGzip, Format::TarBzip }) {
+        auto bytes = vectorBytes(format == Format::Tar               ? "sample.tar"
+                                         : format == Format::Gif     ? "sample.gif"
+                                         : format == Format::TarGzip ? "wrapped.tgz"
+                                                                     : "wrapped.tbz");
+        Memory file(bytes);
+        auto a = analyze(file, format, l);
+        CAPTURE(format, a.diagnostic, a.description);
+        REQUIRE(a.status == Status::Complete);
+        CHECK(a.consumed == bytes.size());
+        CHECK(a.logicalBits > 0);
+        CHECK(a.logicalBits <= bytes.size() * 8);
+        if (format == Format::TarGzip || format == Format::TarBzip)
+            CHECK(a.description.find("10240 logical TAR bytes") != std::string::npos);
+        else
+            CHECK(a.logicalBits == bytes.size() * 8);
+        if (format == Format::Gif) {
+            CHECK(a.decoded == 16);
+            CHECK(a.delivered == 8);
+            CHECK(a.validatedFrames == 2);
+        } else {
+            CHECK(a.decoded == 4);
+            CHECK(a.members == 1);
+        }
+        bytes.pop_back();
+        Memory shortFile(bytes);
+        auto bad = analyze(shortFile, format, l);
+        CHECK(bad.status == Status::Truncated);
+        CHECK(bad.consumed > 0);
+        CHECK(bad.consumed <= bytes.size());
+        CHECK(bad.logicalBits > 0);
+        CHECK(bad.logicalBits <= bytes.size() * 8);
+        CHECK(bad.verified == 0);
+    }
+    for (auto name : { "sample.tif", "two.zip", "copy.7z" }) {
+        Memory input(vectorBytes(name));
+        auto a = analyze(input, Format::Auto, l);
+        CAPTURE(name);
+        REQUIRE(a.status == Status::Complete);
+        CHECK(a.reserved == a.delivered);
+        CHECK(a.consumed == a.delivered);
+        CHECK(a.logicalBits == a.consumed * 8);
+        CHECK(a.consumed < input.size());
+    }
+    auto zip = vectorBytes("two.zip");
+    zip[35] ^= Byte{ 1 };
+    Memory corrupt(zip);
+    auto failed = analyze(corrupt, Format::Zip, l);
+    CHECK(failed.status == Status::Integrity);
+    CHECK(failed.consumed == 5);
+    CHECK(failed.logicalBits == 40);
+    CHECK(failed.verified == 0);
 }

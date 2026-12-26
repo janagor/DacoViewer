@@ -108,7 +108,11 @@ bool unwrapTar(Source &source, Inspection &s)
           [&](auto input, bool final, auto output, unsigned quota) {
               return decoder->step(input, final, output, quota);
           });
+    s.a.consumed = outer.consumed;
+    s.a.logicalBits = outer.logicalBits;
     if (outer.status != Status::Complete) {
+        s.a.code = outer.code;
+        s.a.field = outer.field;
         s.a.fail(outer.status, outer.diagnostic, outer.errorBit);
         return false;
     }
@@ -205,6 +209,7 @@ void inspectTar(Inspection &s)
     while (s.active()) {
         auto next = reader->step(pending, true, output, l.quota);
         auto p = reader->progress();
+        recordProgress(a, p);
         pending = pending.subspan(p.consumed_);
         s.publish(Wire(output).first(p.written_));
         if (!s.check(next)) {
@@ -262,10 +267,19 @@ void inspectArchive(Source &source, Analysis &a, const Limits &limits, StopToken
         return;
     if (a.format == Format::Zip)
         return inspectZip(s);
+    if (a.format == Format::Tar)
+        return inspectTar(s);
     if (a.format == Format::TarGzip && !unwrapTar<dacoexec::gzip::decoder>(source, s))
         return;
     if (a.format == Format::TarBzip && !unwrapTar<dacoexec::bzip2::decoder>(source, s))
         return;
+    // The compressed decoder owns the physical input cursor. The inner
+    // reader's position is relative to the expanded TAR stream only.
+    auto physical = a.consumed;
+    auto bits = a.logicalBits;
     inspectTar(s);
+    a.description += " · Scanned " + std::to_string(a.consumed) + " logical TAR bytes";
+    a.consumed = physical;
+    a.logicalBits = bits;
 }
 } // namespace dacoviewer

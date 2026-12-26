@@ -36,6 +36,7 @@ struct Inspection
         while (active()) {
             auto step = decoder.step(input, page, limits.quota);
             auto progress = decoder.progress();
+            recordProgress(a, progress);
             if (progress.written_ > page.size() || progress.written_ > limits.output - a.delivered)
                 return a.fail(Status::Limit, "Selection output budget reached");
             publish(Wire(page).first(progress.written_));

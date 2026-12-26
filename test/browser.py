@@ -435,6 +435,11 @@ def run(engine, url):
                                                and name != "unchecked.xz")
             assert verified == (count if checked else 0), name
             header = bytes(report["parts"][0][1])
+            consumed, logical_bits = struct.unpack_from("<QQ", header, 48)
+            if fmt in (7, 8, 9, 12):
+                assert consumed == len(data) and 0 < logical_bits <= 8 * consumed, name
+            if fmt in (6, 13, 21):
+                assert 0 < consumed < len(data) and 0 < logical_bits <= 8 * consumed, name
             selected, = struct.unpack_from("<I", header, 128)
             assert selected == unit, name
             offset = 148

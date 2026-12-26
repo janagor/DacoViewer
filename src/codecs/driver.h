@@ -5,6 +5,18 @@
 #include <dacoexec/error.hpp>
 #include <algorithm>
 namespace dacoviewer {
+// Preserve decoder progress before testing for failure. Delivery and
+// integrity depend on which outputs the adapter publishes (e.g. GIF).
+inline void recordProgress(Analysis &a, const dacoexec::decode_progress &p)
+{
+    a.consumed = p.input_bytes_;
+    a.logicalBits = p.bit_offset_;
+    a.reserved = p.reserved_bytes_;
+    a.decoded = p.decoded_bytes_;
+    a.validatedFrames = p.frames_;
+    a.members = p.members_;
+    a.blocks = p.blocks_;
+}
 inline void codecError(Analysis &a, dacoexec::failure error)
 {
     using enum dacoexec::errc;
@@ -81,16 +93,10 @@ void drive(Source &source, Analysis &a, const Limits &limits, StopToken stop, De
         pending = pending.subspan(p.consumed_);
         const auto retain = std::min(limits.preview - a.preview.size(), p.written_);
         a.preview.insert(a.preview.end(), output.data(), output.data() + retain);
-        a.consumed = p.input_bytes_;
-        a.logicalBits = p.bit_offset_;
-        a.reserved = p.reserved_bytes_;
-        a.decoded = p.decoded_bytes_;
+        recordProgress(a, p);
         a.delivered += p.written_;
         a.stats.plain.add(std::span(output).first(p.written_));
         a.verified = std::min(a.delivered, p.verified_bytes_);
-        a.validatedFrames = p.frames_;
-        a.members = p.members_;
-        a.blocks = p.blocks_;
         if (auto error = result.error_if())
             return codecError(a, *error);
         const auto status = *result.value_if();

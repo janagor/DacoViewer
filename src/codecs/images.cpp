@@ -249,6 +249,7 @@ void gifImage(Inspection &s)
     while (s.active()) {
         auto result = decoder->step(pending, true, output, s.limits.quota);
         auto p = decoder->progress();
+        recordProgress(a, p);
         pending = pending.subspan(p.consumed_);
         if (!s.check(result))
             return;
