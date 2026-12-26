@@ -116,21 +116,35 @@ The script uses Python 3.13 (zipfile, tarfile, gzip, bz2, zlib and lzma),
 ImageMagick 7.1.2, zstd 1.5.7, Brotli 1.2.1, FLAC 1.5.0 and 7-Zip
 26.01. QOI, ZIP64 end records and the PNG chunk split are constructed
 explicitly. Regeneration intentionally creates duplicate ZIP names.
-The script and tools are optional when using the checked-in bytes.
+On the recorded toolchain, regeneration reproduced all 53 files byte for
+byte. The script and tools are optional when using the checked-in bytes.
 
-The snapshots use [vectors.h](vectors.h). Thirty-six vectors cover all
+The snapshots use [vectors.h](vectors.h). Forty-eight vectors cover all
 new families with ordinal selections and explicit raw parameters. They
 include both descriptor signatures, gzip and bzip2 TAR wrappers, BigTIFF,
 multiple TIFF compression modes, mixed QOI opcodes, Adam7, XZ checks
-and filters, and both Copy and solid 7z folders.
+and filters, and Copy, LZMA and solid LZMA2 folders. The sample generator
+also checks the raw LZMA2 property reset using liblzma and decodes the
+variable-block 24-bit sample with the FLAC reference tool.
 [Reference snapshots](semantic.inc) check the selected ordinal,
 verification extent, bit accounting and sample bytes, plus the first node,
 units, packets and integrity spans in both native and Wasm builds. The
 records combine native captures with hand-calculated expectations.
 Direct assertions also check independently constructed files. The fault
-tests mutate four deterministic positions in
-each file and compare the paged and memory-source results. The expanded
-libFuzzer target uses both detection and explicit mode dispatch.
+tests mutate four deterministic positions in each file and compare the
+paged and memory-source results. The expanded libFuzzer target uses both
+detection and explicit mode dispatch.
+
+Additional native [acceptance tests](expanded.cpp) check expected outcomes
+for bad archive checksums, encryption and split-archive indicators, TAR
+links and padding, APNG, TIFF cycles, GIF replay limits, XZ filter and
+check IDs, Brotli metadata and trailing data, and truncated FLAC frames.
+The 7z encryption case supplies the coder ID with valid header checksums.
+The partial 7z volume ends before its directory. ZIP uses the encryption
+flag and a nonzero disk number. These cases test rejection only. Complete
+multi-volume sets and encrypted payloads remain unqualified. The ZIP64
+fixture exercises wide directory records in a small archive. Real offsets
+beyond 4 GiB exceed the inspection window and remain unqualified.
 
 Local checks used dacoexec `fbec60aa4baa233c13ceff2bb9d66925c0d81ec5`,
 Qt 6.11.0, Clang 22.1.5, GCC 15.3 and Emscripten 4.0.7. Follow the
@@ -148,8 +162,8 @@ ctest --test-dir out/build/expanded-thread --output-on-failure -R 'rapid|interru
 ```
 
 The two core presets each passed 22 checks. Both codec-enabled Qt builds
-passed 68 checks, including the offscreen viewer and model tests. ASan
-and UBSan with fuzz smoke tests passed 71 checks. The four targeted
+passed 76 checks, including the offscreen viewer and model tests. ASan
+and UBSan with fuzz smoke tests passed 79 checks. The four targeted
 TSan checks passed. QML lint, QDoc and an
 offscreen launch of the installed binary passed. GCC reported LP64 cast
 warnings and a [potential null dereference](../plan_fix_dacoexec.md) in
@@ -171,8 +185,8 @@ native builds and tests.
 
 | Browser | Startup | First page on a repeated open | Cancel response |
 | --- | --- | --- | --- |
-| Firefox 162.0.1 | 3298 ms | <1 ms | 1 ms |
-| Chromium 161.0.8219.4 | 1292 ms | 0.8 ms | 12.2 ms |
+| Firefox 162.0.1 | 837 ms | <1 ms | 9 ms |
+| Chromium 161.0.8219.4 | 815 ms | 0.6 ms | 12.3 ms |
 
 Linux visible-window interaction, other native platforms, mobile browsers
 and cross-version compatibility outside the recorded toolchains remain

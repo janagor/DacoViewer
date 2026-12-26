@@ -36,8 +36,9 @@ storage including index overhead. It is not a process memory ceiling.
 ## Selection and child decoders
 
 The descriptor registry in `src/formats/analysis.cpp` supplies stable mode
-numbers and names. Detect mode tries strong signatures before the zlib
-hint, with raw bytes last. An explicit format bypasses the probes.
+numbers and names. Detect mode tries leading signatures before the
+embedded ustar marker, then the zlib hint and finally raw bytes.
+An explicit format bypasses the probes.
 Only a codec-enabled build registers the new readers.
 
 The worker makes a bounded input copy for synchronous seek callbacks and
@@ -62,6 +63,18 @@ logical offset and preserves the physical enclosing source. Original
 header path and size, individual pax records and effective entry values
 remain separate. Work never extracts files or follows archive links.
 
+The Qt summary retains the requested archive ordinal even when decoding
+fails. The tree restores that unit when the new snapshot contains it.
+Each reset allocates a fresh range of model identities. The row number
+and snapshot-local node number alone cannot identify a current click.
+
+The input cursor tracks the bytes consumed and logical bit position of
+the decoder. For a selected ZIP file, TIFF page or 7z folder, these are
+payload-relative counters. For wrapped TAR they describe the compressed
+stream. The summary reports the inner TAR scan length separately. GIF
+reservation and decoding counters cover all replayed frames. Delivery
+and the plain histogram cover the selected canvas alone.
+
 Zstandard and XZ record cumulative output offsets on decoder frame
 transitions. Structural readers independently walk the wire layout and
 publish a selectable unit only when its end agrees with the decoder.
@@ -70,6 +83,8 @@ At most 65,536 transition records fit within the metadata allowance.
 Selection repeats the bounded scan and runs a fresh decoder on the chosen
 slice with the remaining output allowance. This isolates verification of a
 later checksummed stream even when the initial stream lacks a checksum.
+The first pass contributes only index data, input progress and diagnostics
+to a selection. An unavailable unit leaves the decoded view empty.
 
 One level of nested DEFLATE inspection is available for selected compressed
 ZIP files and PNG IDAT sequences. Child output consumes the remaining
