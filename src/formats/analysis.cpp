@@ -44,6 +44,10 @@ void inspectDrl(Source &source, Analysis &a, const Limits &limits, std::stop_tok
 }
 Offset Analysis::add(Node node, const Limits &limits)
 {
+    if (limits.detailFrom && node.bits.end <= *bitCount(limits.detailFrom)) {
+        ++omitted;
+        return 0;
+    }
     if (nodes.size() >= limits.records
         || extraMetadata + node.widths.size() + node.text.size() > limits.metadata
         || nodes.size() >= (limits.metadata - extraMetadata - node.widths.size() - node.text.size())
@@ -125,7 +129,8 @@ Analysis analyze(Source &source, Format format, const Limits &limits, std::stop_
     Analysis result;
     result.size = source.size();
     result.generation = generation;
-    if (!bitCount(result.size) || !limits.page || !limits.quota) {
+    if (limits.detailFrom > result.size || !bitCount(result.size) || !limits.page
+        || !limits.quota) {
         result.fail(Status::Limit, "Unsupported size or work budget");
         return result;
     }

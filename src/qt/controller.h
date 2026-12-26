@@ -55,6 +55,7 @@ public:
     }
     Q_INVOKABLE void hit(bool decoded, int row, int column, int bit = -1);
     Q_INVOKABLE void seek(QString offset);
+    Q_INVOKABLE void replay(QString offset);
     Q_INVOKABLE QModelIndex treeIndex() const { return m_tree.locate(selectedId()); }
 signals:
     void changed();

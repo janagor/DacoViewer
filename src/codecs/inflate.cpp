@@ -107,6 +107,8 @@ void inflate(Source &source, Analysis &a, const Limits &limits, std::stop_token 
               if (!limits.observe)
                   return codec->step(input, final, output, std::min(quota, 16u));
               collector->count = 0;
+              if (limits.detailFrom)
+                  collector->remaining = a.nodes.size() < limits.records ? SIZE_MAX : 0;
               auto result = codec->step(input, final, output, std::min(quota, 16u), *collector);
               for (size_t i = 0; i < collector->count; ++i)
                   translator.append(collector->entries[i].event, a, limits);

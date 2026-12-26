@@ -481,3 +481,20 @@ TEST_CASE("explicit input budget streams beyond the initial cap")
     CHECK(result.stats.wire.count == source.size());
     CHECK(source.peak <= 65536);
 }
+TEST_CASE("bounded replay recovers late packet detail")
+{
+    auto data = example();
+    auto prefix = data;
+    data.insert(data.begin() + 23, prefix.begin() + 8, prefix.begin() + 23);
+    Limits limits;
+    limits.records = 2;
+    limits.detailFrom = 36;
+    auto replay = inspect(data, limits);
+    CHECK(replay.frames == 2);
+    CHECK(!replay.restarts.empty());
+    bool late = false;
+    for (auto &node : replay.nodes)
+        if (node.bits == Range{ 288, 304 } && node.output == Range{ 4, 8 })
+            late = true;
+    CHECK(late);
+}

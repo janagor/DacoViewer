@@ -313,8 +313,14 @@ ApplicationWindow {
                         Layout.fillWidth: true
                     }
                     TextField {
+                        id: byteOffset
                         placeholderText: "Byte offset or 0x…"
                         onAccepted: session.seek(text)
+                    }
+                    Button {
+                        text: "Replay here"
+                        enabled: !!byteOffset.text && !session.busy
+                        onClicked: session.replay(byteOffset.text)
                     }
                     CheckBox {
                         text: "Bits"

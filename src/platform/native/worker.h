@@ -14,6 +14,7 @@ struct Job
     std::filesystem::path path;
     Format format = Format::Auto;
     Limits limits{ };
+    Offset replayGeneration = 0;
 };
 struct PageReply
 {

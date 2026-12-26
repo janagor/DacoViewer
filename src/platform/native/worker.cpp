@@ -72,8 +72,14 @@ void Worker::run(std::stop_token shutdown)
         lock.unlock();
         try {
             if (job) {
+                if (job->replayGeneration
+                    && (generation != job->replayGeneration || !source || !source->valid())) {
+                    generation = job->generation;
+                    throw std::runtime_error("Replay source changed");
+                }
                 generation = job->generation;
-                source = openFile(job->path);
+                if (!job->replayGeneration)
+                    source = openFile(job->path);
                 if (!source) {
                     auto error = std::make_shared<Analysis>();
                     error->generation = generation;

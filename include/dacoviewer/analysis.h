@@ -70,6 +70,7 @@ struct Limits
     size_t page = 65536;
     unsigned quota = 128;
     bool observe = true;
+    Offset detailFrom = 0;
 };
 
 struct Analysis
@@ -80,6 +81,11 @@ struct Analysis
     std::string diagnostic;
     std::optional<Offset> errorBit;
     std::deque<Node> nodes;
+    struct Restart
+    {
+        Offset wire, plain;
+    };
+    std::vector<Restart> restarts;
     Offset extraMetadata = 0;
     Offset firstOmitted = 0, omitted = 0, frames = 0, expected = 0;
     Bytes preview;

@@ -277,3 +277,19 @@ QString Controller::detail() const
     return text;
 }
 } // namespace dacoviewer
+void dacoviewer::Controller::replay(QString offset)
+{
+    bool ok = false;
+    auto at = offset.toULongLong(&ok, 0);
+    if (!ok || !m_snapshot || at >= m_snapshot->size || at >= m_limits.input)
+        return;
+    auto format = m_snapshot->format;
+    auto generation = m_generation;
+    auto limits = m_limits;
+    limits.detailFrom = at;
+    clear();
+    m_busy = true;
+    m_message = "Replaying from stream start…";
+    m_worker.open({ m_generation, { }, format, limits, generation });
+    emit changed();
+}

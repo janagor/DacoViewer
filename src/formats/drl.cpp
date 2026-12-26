@@ -155,6 +155,12 @@ void scanDrl(Source &source, Analysis &result, const Limits &limits, std::stop_t
                 return result.fail(Status::Invalid, "Incomplete frame output", end * 8);
         }
         result.stats.packet += payload * 8;
+        if (result.frames % 64 == 0 && result.restarts.size() < 4096
+            && (result.nodes.size() + 1) * (sizeof(Node) + 160) + result.extraMetadata + 32
+                    <= limits.metadata) {
+            result.restarts.push_back({ pos, result.expected });
+            result.extraMetadata += 32;
+        }
         ++result.frames;
         result.expected += plain;
         pos = body + payload;
