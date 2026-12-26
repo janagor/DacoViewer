@@ -131,11 +131,30 @@ TEST_CASE("FLAC preserves signed PCM and distinguishes frame CRC and stream MD5"
     CHECK(!a.thumbnail.empty());
     wire[26] ^= Byte{ 1 };
     Memory invalidDigest(wire);
-    CHECK(analyze(invalidDigest).status == Status::Integrity);
-    wire[26] ^= Byte{ 1 };
+    auto badMd5 = analyze(invalidDigest);
+    CHECK(badMd5.status == Status::Integrity);
+    CHECK(badMd5.diagnostic == "FLAC stream MD5 mismatch");
+    CHECK(badMd5.description.find("CRC-checked frames 1 · MD5 failed") != std::string::npos);
+    CHECK(badMd5.validatedFrames == 1);
+    CHECK(badMd5.verified == 8);
+    // Independent digest of the eight signed PCM bytes above.
+    unsigned char digest[] = { 0xeb, 0x9e, 0x30, 0x80, 0x88, 0x7f, 0x3d, 0x0d,
+                               0xe0, 0xf3, 0x79, 0x7c, 0x90, 0x7c, 0x57, 0x58 };
+    for (size_t i = 0; i < std::size(digest); ++i)
+        wire[26 + i] = Byte(digest[i]);
+    Memory validDigest(wire);
+    CHECK(analyze(validDigest).description.find("MD5 passed") != std::string::npos);
     wire.back() ^= Byte{ 1 };
     Memory corrupt(wire);
-    CHECK(analyze(corrupt).status == Status::Integrity);
+    auto badCrc = analyze(corrupt);
+    CHECK(badCrc.status == Status::Integrity);
+    CHECK(badCrc.diagnostic == "FLAC frame CRC mismatch");
+    CHECK(badCrc.description.find("MD5 pending") != std::string::npos);
+    CHECK(badCrc.verified == 0);
+    CHECK(badCrc.validatedFrames == 0);
+    wire[92] ^= Byte{ 1 };
+    Memory corruptHeader(wire);
+    CHECK(analyze(corruptHeader).diagnostic == "FLAC frame header CRC mismatch");
 }
 TEST_CASE("Solid 7z verifies the selected member without reporting exact file spans")
 {

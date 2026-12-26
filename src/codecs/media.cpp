@@ -93,6 +93,8 @@ void inspectFlac(Source &source, Analysis &a, const Limits &l, StopToken stop)
         return;
     s.field("Native FLAC", 0, 4);
     size_t i = 4;
+    Offset digestNode = 0;
+    std::string digest = "unavailable";
     while (i + 4 <= s.bytes.size() && s.active()) {
         auto type = s.number(i, 1);
         auto count = size_t(s.number(i + 1, 3, true));
@@ -103,7 +105,11 @@ void inspectFlac(Source &source, Analysis &a, const Limits &l, StopToken stop)
         if (!(type & 127) && count == 34) {
             s.field("Minimum block", i + 4, 2, s.number(i + 4, 2, true), id);
             s.field("Maximum block", i + 6, 2, s.number(i + 6, 2, true), id);
-            s.field("PCM MD5", i + 22, 16, 0, id, Kind::Integrity);
+            if (i == 4) {
+                bool present = s.number(i + 22, 8) || s.number(i + 30, 8);
+                digest = present ? "pending" : "absent";
+                digestNode = s.field("PCM MD5", i + 22, 16, 0, id, Kind::Integrity);
+            }
         }
         i += count + 4;
         if (type & 128)
@@ -122,13 +128,28 @@ void inspectFlac(Source &source, Analysis &a, const Limits &l, StopToken stop)
             wave.consume(page.first(p.written_), decoder->info().format_);
         return next;
     });
+    auto layout = decoder->info().format_;
+    if (decoder->md5_verified())
+        digest = "passed";
+    if (a.status == Status::Integrity) {
+        // STREAMINFO starts at byte 8. Its MD5 field follows 18 bytes of
+        // stream properties. The frame CRCs occur after the metadata.
+        if (a.errorBit == 26 * 8) {
+            digest = "failed";
+            a.diagnostic = "FLAC stream MD5 mismatch";
+        } else {
+            a.diagnostic = a.field == int(field::header_checksum) ? "FLAC frame header CRC mismatch"
+                                                                  : "FLAC frame CRC mismatch";
+        }
+    }
+    if (digestNode)
+        a.nodes[size_t(digestNode - 1)].text = "Stream MD5 " + digest;
+    if (layout.channels_ && layout.sample_rate_)
+        a.description = to_string(layout.sample_rate_) + " Hz · " + to_string(layout.channels_)
+                + " channels · " + to_string(layout.bits_per_sample_) + " bit signed PCM · ";
+    a.description += "CRC-checked frames " + to_string(a.validatedFrames) + " · MD5 " + digest;
     if (a.status != Status::Complete)
         return;
-    auto layout = decoder->info().format_;
-    a.description = to_string(layout.sample_rate_) + " Hz · " + to_string(layout.channels_)
-            + " channels · " + to_string(layout.bits_per_sample_) + " bit signed PCM · "
-            + to_string(a.validatedFrames) + " frames CRC checked · MD5 "
-            + (decoder->md5_verified() ? "passed" : "absent");
     if (i < s.bytes.size()) {
         auto id = s.field("Audio frames", i, s.bytes.size() - i, a.validatedFrames, 0, Kind::Scope);
         if (id) {
