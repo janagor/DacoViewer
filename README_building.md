@@ -41,3 +41,19 @@ cmake -S . -B out/build/wasm -G Ninja -DCMAKE_BUILD_TYPE=Release \
 cmake --build out/build/wasm
 node out/build/wasm/snapshot_wasm.js
 ```
+
+Serve the generated directory on loopback and open
+[the Qt launcher](http://127.0.0.1:8000/dacoviewer.html).
+
+```sh
+python3 -m http.server 8000 --bind 127.0.0.1 --directory out/build/wasm
+```
+
+For headless qualification, install Python Playwright 1.66.1 and its browser
+binaries. The test starts its own loopback server and blocks requests after
+startup. See [measurements](test/quality.md).
+
+```sh
+python3 -m playwright install chromium firefox
+python3 test/browser.py out/build/wasm
+```

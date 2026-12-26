@@ -64,3 +64,28 @@ build tree. Run `dacoviewer --test-viewer` in a GUI test build for a real
 worker and file exercise. No Windows, macOS or manual visible-window
 qualification is claimed.
 The expanded nine-site manifest killed all nine mutants in a separate clean run.
+
+## Browser qualification
+
+With Qt 6.11.0 single-thread, Emscripten 4.0.7 and Python Playwright
+1.66.1 on Linux, `python3 test/browser.py` exercised a real Qt picker and
+a separate instance of the same worker for the four-format corpus, packet
+bit ranges, truncation, applicable checksum failures, expansion limits,
+cancellation and subsequent successful opens. Both engines reported zero
+requests after startup with the browser context offline.
+
+| Browser | Launcher to worker ready | First DRL1 page | Cancel acknowledgement |
+| --- | ---: | ---: | ---: |
+| Chromium 161.0.8219.4 | 528 ms | 0.5 ms | 12.2 ms |
+| Firefox 162.0.1 | 621 ms | Below timer resolution | 12 ms |
+
+These are single observations on loopback. Page timing starts at worker
+submission. A zlib stream expanding to 33 MiB hit the output limit. For
+both engines the worker's linear memory reached 20,185,088 bytes and held
+that size across ten subsequent opens. Stack use sampled at stop checks
+reached 5,536 bytes, with 67,372 bytes copied from JavaScript into the input
+buffers during the expansion case. Stack samples can miss transient peaks.
+These counters exclude Qt's separate module and browser-owned memory.
+The worker has a 128 MiB linear memory ceiling, a 1 MiB stack and a 256 KiB
+Asyncify buffer. Browser process memory exhaustion remains outside the
+decoder's recoverable budget errors.

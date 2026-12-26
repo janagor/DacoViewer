@@ -49,3 +49,17 @@ See [dependency setup](README_dependencies.md), [design](README_design.md)
 and [quality checks](test/quality.md). The Linux install expects the same
 Qt runtime, platform plugin and QML imports available at build time.
 Windows and macOS have unverified build presets.
+
+## Browser
+
+Follow the [WebAssembly build and local serving instructions](README_building.md#webassembly-engine)
+to run the same Qt Quick inspector in Chromium or Firefox. After startup,
+choose a local file with Open. The dedicated worker reads 64 KiB slices
+on demand. There is no upload or local application database. Closing the
+tab releases the session. A dedicated worker, WebAssembly, FileReaderSync
+and the graphics features required by Qt Quick are necessary.
+
+The worker processes up to 16 MiB of input and 32 MiB of delivered output.
+It keeps a 256 KiB preview and up to 4,096 records within an estimated
+2 MiB metadata budget. Comparison experiments and larger desktop budgets
+are disabled. Safari and mobile browsers have not been qualified.
