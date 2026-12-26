@@ -104,6 +104,9 @@ struct Descriptor
     void (*scan)(Source &, Analysis &, const Limits &, StopToken);
 };
 std::span<const Descriptor> formats();
+/*! Fill caller-owned target, retrying short reads up to target.size() times.
+    Stop on Pending so the caller can reschedule without spinning. */
+Status readExact(Source &source, Offset at, std::span<Byte> target, StopToken stop = { });
 Analysis analyze(Source &source, Format format = Format::Auto, const Limits &limits = { },
                  StopToken stop = { }, Offset generation = 1);
 } // namespace dacoviewer

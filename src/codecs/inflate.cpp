@@ -164,8 +164,9 @@ void decodeGzip(Source &s, Analysis &a, const Limits &l, StopToken stop)
         Byte data[64]{ };
         auto count = std::min<Offset>(64, node.bits.length() / 8);
         auto bytes = std::span(data).first(size_t(count));
-        if (s.read(node.bits.begin / 8, bytes).status != ReadStatus::Ready)
-            return a.fail(Status::Io, "Metadata read failed");
+        if (auto status = readExact(s, node.bits.begin / 8, bytes, stop);
+            status != Status::Complete)
+            return a.fail(status, "Metadata read incomplete");
         constexpr char digits[] = "0123456789abcdef";
         std::string text;
         for (auto byte : bytes) {

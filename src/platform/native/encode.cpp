@@ -23,8 +23,8 @@ Candidate encode(Source &source, Format format, size_t block, std::stop_token st
         return result;
     }
     Bytes original(size_t(source.size()));
-    if (source.read(0, original).status != ReadStatus::Ready) {
-        result.status = Status::Io;
+    if (auto status = readExact(source, 0, original, stop); status != Status::Complete) {
+        result.status = status;
         return result;
     }
     auto remaining = std::span<const Byte>(original);

@@ -637,3 +637,52 @@ TEST_CASE("native worker rejects FIFOs and accepts the next regular file")
     CHECK(valid->status == Status::Structure);
 }
 #endif
+
+#ifdef DACOVIEWER_CODEC
+namespace {
+class Fragmented final : public Source
+{
+public:
+    explicit Fragmented(Bytes data) : m_source(std::move(data)) { }
+    Offset size() const override { return m_source.size(); }
+    Read read(Offset at, std::span<Byte> target) override
+    {
+        if (at == waitAt && target.size() == waitSize)
+            return { waitStatus };
+        auto result = m_source.read(at, target.first(std::min<size_t>(1, target.size())));
+        if (result.count && result.count < target.size())
+            result.status = ReadStatus::Short;
+        return result;
+    }
+    Offset waitAt = UINT64_MAX;
+    size_t waitSize = 0;
+    ReadStatus waitStatus = ReadStatus::Pending;
+
+private:
+    Memory m_source;
+};
+} // namespace
+TEST_CASE("short reads complete fields and encoder input without retrying pending reads")
+{
+    Fragmented zlib(wrapped());
+    CHECK(analyze(zlib).status == Status::Complete);
+    zlib.waitAt = 0;
+    zlib.waitSize = 2;
+    CHECK(analyze(zlib).status == Status::Pending);
+    zlib.waitStatus = ReadStatus::Short;
+    CHECK(analyze(zlib).status == Status::Io);
+    Fragmented gzip(gzipMember());
+    auto valid = analyze(gzip);
+    REQUIRE(valid.status == Status::Complete);
+    CHECK(std::ranges::any_of(valid.nodes,
+                              [](const auto &node) { return node.text == "name\\x00"; }));
+    gzip.waitAt = 14;
+    gzip.waitSize = 5;
+    CHECK(analyze(gzip).status == Status::Pending);
+    Fragmented plain(example());
+    CHECK(encode(plain, Format::Drl, 64).status == Status::Complete);
+    plain.waitAt = 1;
+    plain.waitSize = plain.size() - 1;
+    CHECK(encode(plain, Format::Drl, 64).status == Status::Pending);
+}
+#endif

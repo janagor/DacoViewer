@@ -75,13 +75,13 @@ bool zlibHeader(std::span<const Byte> bytes)
     auto cmf = std::to_integer<unsigned>(bytes[0]), flags = std::to_integer<unsigned>(bytes[1]);
     return (cmf & 15) == 8 && cmf < 128 && (cmf * 256 + flags) % 31 == 0;
 }
-void inspectZlib(Source &source, Analysis &a, const Limits &limits, [[maybe_unused]] StopToken stop)
+void inspectZlib(Source &source, Analysis &a, const Limits &limits, StopToken stop)
 {
     Byte header[2]{ };
     if (source.size() < 2)
         return a.fail(Status::Truncated, "Incomplete zlib header");
-    if (source.read(0, header).status != ReadStatus::Ready)
-        return a.fail(Status::Io, "Header read failed");
+    if (auto status = readExact(source, 0, header, stop); status != Status::Complete)
+        return a.fail(status, "Header read incomplete");
     auto cmf = std::to_integer<unsigned>(header[0]), flags = std::to_integer<unsigned>(header[1]);
     a.add({ 0, 0, Kind::Field, "CMF", { 0, 8 }, cmf }, limits);
     a.add({ 0, 0, Kind::Field, "FLG", { 8, 16 }, flags }, limits);
@@ -123,6 +123,26 @@ std::span<const Descriptor> formats()
     };
     return descriptors;
 }
+Status readExact(Source &source, Offset at, std::span<Byte> target, StopToken stop)
+{
+    if (at > source.size() || target.size() > source.size() - at)
+        return Status::Io;
+    while (!target.empty()) {
+        if (stop.stop_requested())
+            return Status::Cancelled;
+        auto chunk = target.first(std::min<size_t>(target.size(), 65536));
+        auto read = source.read(at, chunk);
+        if (read.status == ReadStatus::Pending)
+            return Status::Pending;
+        if ((read.status != ReadStatus::Short && read.status != ReadStatus::Ready) || !read.count
+            || read.count > chunk.size())
+            return Status::Io;
+        target = target.subspan(read.count);
+        at += read.count;
+    }
+    return Status::Complete;
+}
+
 Analysis analyze(Source &source, Format format, const Limits &limits, StopToken stop,
                  Offset generation)
 {
@@ -136,22 +156,12 @@ Analysis analyze(Source &source, Format format, const Limits &limits, StopToken 
     }
     Byte prefix[64]{ };
     auto data = std::span(prefix).first(size_t(std::min<Offset>(result.size, 64)));
-    size_t count = 0;
-    while (count < data.size()) {
-        if (stop.stop_requested()) {
-            result.fail(Status::Cancelled, "Cancelled");
-            return result;
-        }
-        auto read = source.read(count, data.subspan(count));
-        if (read.status == ReadStatus::Pending) {
-            result.fail(Status::Pending, "Awaiting input");
-            return result;
-        }
-        if (read.status == ReadStatus::Error || !read.count || read.count > data.size() - count) {
-            result.fail(Status::Io, "Probe failed");
-            return result;
-        }
-        count += read.count;
+    if (auto status = readExact(source, 0, data, stop); status != Status::Complete) {
+        result.fail(status,
+                    status == Status::Pending             ? "Awaiting input"
+                            : status == Status::Cancelled ? "Cancelled"
+                                                          : "Probe failed");
+        return result;
     }
     for (auto &entry : formats()) {
         if (format == Format::Auto ? !entry.matches(data) : format != entry.format)
