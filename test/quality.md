@@ -75,7 +75,8 @@ With Qt 6.11.0 single-thread, Emscripten 4.0.7 and Python Playwright
 a separate instance of the same worker for the four-format corpus, packet
 bit ranges, truncation, applicable checksum failures, expansion limits,
 cancellation and subsequent successful opens. Screenshots verify the six
-linked byte highlights on selection and playback. A separate fault-injection
+linked byte highlights on selection and playback. A generated 17 MiB
+file checks that replay respects the 16 MiB analysis cap. A separate fault-injection
 page exercises initial, decoder and subsequent page read errors, unsafe file
 sizes, stale callbacks and worker startup failure. Both engines reported zero
 requests after startup with the browser context offline.
@@ -98,8 +99,8 @@ decoder's recoverable budget errors.
 
 ## Linux regression overview
 
-The final Linux checks included 21 core tests per preset, 38 GUI and codec
-tests per configuration and 40 ASan/UBSan tests with the five short fuzz
+The final Linux checks included 21 core tests per preset, 40 GUI and codec
+tests per configuration and 42 ASan/UBSan tests with the five short fuzz
 campaigns. TSan also passed the FIFO recovery and interrupted transfer checks.
 Native UI smoke tests used the offscreen software renderer. The native
 latency estimates measure the worker as described in the

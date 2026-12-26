@@ -22,6 +22,8 @@ Bits to see which input bits it occupies. Select a preview byte to jump
 back to its source. Verify the integrity count before relying on output.
 Unknown files open as raw bytes. Enter a decimal offset or a hex offset
 beginning with 0x to move the input window, even beyond the analysis cap.
+Leading zeros preserve decimal notation. Replay accepts offsets inside the
+current analysis budget and stops any active packet playback.
 
 The default analysis budget is 32 MiB of input, 16 MiB per DRL1 frame,
 64 MiB total output and a 1 MiB preview. Record retention stops at
@@ -44,6 +46,8 @@ to retain later detail. The 512 MiB checkbox explicitly increases the input
 and output caps. Compare runs four sequential DRL1 and zlib experiments
 for local files up to 1 MiB and retains only round-trip-checked wire bytes.
 Selecting an experiment opens its encoding. Reopen returns to the original.
+Partial framing counts include only the retained fields. Unknown bits
+may contain more framing or packet data.
 
 See [dependency setup](README_dependencies.md), [design](README_design.md)
 and [quality checks](test/quality.md). The Linux install expects the same
