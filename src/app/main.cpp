@@ -15,6 +15,12 @@ int main(int argc, char **argv)
     auto *session = engine.rootObjects().first()->findChild<dacoviewer::Controller *>("session");
     if (!session)
         return 2;
+#ifdef DACOVIEWER_TEST_GUI
+    if (app.arguments().contains("--test-viewer")) {
+        extern int exerciseViewer(dacoviewer::Controller &);
+        return exerciseViewer(*session);
+    }
+#endif
     if (argc > 1 && !app.arguments().at(1).startsWith("--"))
         session->open(QUrl::fromLocalFile(app.arguments().at(1)));
     if (app.arguments().contains("--smoke"))

@@ -1,24 +1,29 @@
 # DacoViewer
 
-[![ci](https://github.com/janagor/DacoViewer/actions/workflows/ci.yml/badge.svg)](https://github.com/janagor/DacoViewer/actions/workflows/ci.yml)
-[![codecov](https://codecov.io/gh/janagor/DacoViewer/branch/main/graph/badge.svg)](https://codecov.io/gh/janagor/DacoViewer)
-[![CodeQL](https://github.com/janagor/DacoViewer/actions/workflows/codeql-analysis.yml/badge.svg)](https://github.com/janagor/DacoViewer/actions/workflows/codeql-analysis.yml)
+Inspect compressed files locally in a Qt Quick desktop window. The C++20
+engine also builds without Qt. See [building and checks](README_building.md).
 
-## About DacoViewer
+```sh
+nix develop
+cmake --preset unixlike-clang-debug -B out/build/viewer \
+  -DDACOVIEWER_BUILD_GUI=ON -DDACOVIEWER_WITH_DACOEXEC=ON \
+  -DCMAKE_PREFIX_PATH="$DACOEXEC_PREFIX"
+cmake --build out/build/viewer
+ctest --test-dir out/build/viewer --output-on-failure
+out/build/viewer/dacoviewer
+```
 
+Set DACOEXEC_PREFIX to a local installation of dacoexec at
+`17f8785bf31492efd719e5484ebb70156cda5133`. Omit the codec option for
+DRL1 structure inspection without checksum validation or decoded bytes.
 
-## WebAssembly Demo
+Open a file with Ctrl+O. Expand a DRL1 frame, select a packet and enable
+Bits to see which input bits it occupies. Select a preview byte to jump
+back to its source. Verify the integrity count before relying on output.
+Unknown files open as raw bytes. Enter a decimal offset or a hex offset
+beginning with 0x to move the input window, even beyond the analysis cap.
 
-Try the live WebAssembly demo:
-- Main: [https://janagor.github.io/DacoViewer/](https://janagor.github.io/DacoViewer/)
-- Develop: [https://janagor.github.io/DacoViewer/develop/](https://janagor.github.io/DacoViewer/develop/)
-
-The `main` branch deploys to the root, `develop` to `/develop/`, and tags to `/tagname/`.
-
-
-## More Details
-
- * [Dependency Setup](README_dependencies.md)
- * [Building Details](README_building.md)
- * [Troubleshooting](README_troubleshooting.md)
- * [Docker](README_docker.md)
+The default analysis budget is 32 MiB of input, 16 MiB per DRL1 frame,
+64 MiB total output and a 1 MiB preview. Record retention stops at
+100,000 records or the estimated 32 MiB metadata budget. Omitted records
+are counted. The file cache holds up to 128 pages of 64 KiB each.
