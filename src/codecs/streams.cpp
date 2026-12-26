@@ -1,0 +1,273 @@
+#include "inspect.h"
+#include <dacoexec/brotli_decoder.hpp>
+#include <dacoexec/lzma_decoder.hpp>
+#include <dacoexec/lzma2_decoder.hpp>
+#include <dacoexec/xz_decoder.hpp>
+#include <dacoexec/zstd_decoder.hpp>
+
+namespace dacoviewer {
+namespace {
+using namespace dacoexec;
+constexpr unsigned dictionaryCap = 16u << 20;
+
+template <class Decoder, class Policy>
+void stream(Source &source, Inspection &s, Policy policy)
+{
+    auto decoder = std::make_unique<Decoder>();
+    auto count = decoder->workspace_size(policy);
+    if (!count || count > 32u << 20)
+        return s.a.fail(Status::Limit, "Unsupported workspace requirement");
+    Bytes scratch(count);
+    if (!s.check(decoder->reset(policy, scratch)))
+        return;
+    drive(source, s.a, s.limits, s.stop, *decoder,
+          [&](auto input, bool final, auto page, unsigned work) {
+              return decoder->step(input, final, page, work);
+          });
+}
+// Recover field boundaries from the wire independently of decoder read-ahead.
+void zstdFields(Inspection &s)
+{
+    size_t i = 0;
+    while (i + 4 <= s.bytes.size() && s.active()) {
+        auto magic = s.number(i, 4);
+        if ((magic & 0xfffffff0) == 0x184d2a50) {
+            auto n = size_t(s.number(i + 4, 4));
+            if (n > s.bytes.size() - i - 4 || i + 8 + n > s.bytes.size())
+                return;
+            s.field("Skippable frame", i, 8 + n, n);
+            i += 8 + n;
+            continue;
+        }
+        if (magic != 0xfd2fb528 || i + 5 > s.bytes.size())
+            return;
+        auto at = i;
+        i += 4;
+        auto flags = s.number(i++, 1);
+        bool single = (flags & 32) != 0;
+        constexpr unsigned lengths[] = { 0, 1, 2, 4 };
+        auto dictionary = lengths[flags & 3];
+        auto sizeBytes = (flags >> 6) ? 1u << (flags >> 6) : unsigned(single);
+        auto id = s.field("Frame header", at, 5 + !single + dictionary + sizeBytes, flags, 0,
+                          Kind::Scope);
+        if (!single) {
+            auto w = s.number(i, 1);
+            Offset base = Offset{ 1 } << (10 + (w >> 3));
+            s.field("Window", i++, 1, base + base / 8 * (w & 7), id);
+        }
+        if (dictionary) {
+            s.field("Dictionary ID", i, dictionary, s.number(i, dictionary), id);
+            i += dictionary;
+        }
+        if (sizeBytes) {
+            auto size = s.number(i, sizeBytes) + (sizeBytes == 2 ? 256 : 0);
+            s.field(single ? "Content and window size" : "Content size", i, sizeBytes, size, id);
+            i += sizeBytes;
+        }
+        bool last = false;
+        while (!last && s.active()) {
+            if (i + 3 > s.bytes.size())
+                return;
+            auto header = s.number(i, 3);
+            last = (header & 1) != 0;
+            auto type = (header >> 1) & 3;
+            if (type == 3)
+                return;
+            auto n = size_t(type == 1 ? 1 : header >> 3);
+            if (n > s.bytes.size() - i - 3)
+                return;
+            s.field(type == 0           ? "Raw block"
+                            : type == 1 ? "RLE block"
+                                        : "Compressed block",
+                    i, n + 3, header >> 3);
+            i += n + 3;
+        }
+        if (flags & 4) {
+            s.field("Content checksum", i, 4, s.number(i, 4), 0, Kind::Integrity);
+            i += 4;
+        }
+    }
+}
+size_t chunks(Inspection &s, size_t i, Offset parent)
+{
+    while (i < s.bytes.size() && s.active()) {
+        unsigned control = unsigned(s.number(i, 1));
+        if (!control) {
+            s.field("End of LZMA2", i, 1, 0, parent);
+            return i + 1;
+        }
+        if (control < 128 && control > 2)
+            return 0;
+        bool stored = control < 128;
+        unsigned head = stored ? 3 : control >= 192 ? 6 : 5;
+        auto packed = size_t(s.number(i + (stored ? 1 : 3), 2, true) + 1);
+        if (i + head + packed > s.bytes.size())
+            return 0;
+        auto plain = stored ? packed : ((control & 31) << 16) + s.number(i + 1, 2, true) + 1;
+        auto id = s.field(stored ? "Stored chunk" : "Compressed chunk", i, head + packed, plain,
+                          parent, Kind::Scope);
+        s.field(control == 1 || control >= 224 ? "Reset dictionary"
+                        : control >= 160       ? "Reset state"
+                                               : "Continue",
+                i, 1, control, id);
+        if (head == 6)
+            s.field("Properties", i + 5, 1, s.number(i + 5, 1), id);
+        i += head + packed;
+    }
+    return 0;
+}
+std::optional<Offset> vli(Inspection &s, size_t &i, size_t end)
+{
+    Offset result = 0;
+    for (unsigned shift = 0; shift < 63 && i < end; shift += 7) {
+        auto byte = s.number(i++, 1);
+        result |= (byte & 127) << shift;
+        if (byte < 128)
+            return result;
+    }
+    return { };
+}
+void xzFields(Inspection &s)
+{
+    // Called after the complete stream, including its index, passed the reader.
+    size_t i = 0;
+    auto end = s.bytes.size();
+    while (i + 12 <= end && s.active()) {
+        auto check = s.number(i + 7, 1);
+        auto checkSize = check == 1 ? 4u : check == 4 ? 8u : 0u;
+        s.field("XZ stream header", i, 12, check);
+        i += 12;
+        auto tag = s.number(i, 1);
+        while (tag && s.active()) {
+            auto header = 4 * size_t(tag + 1);
+            if (i + header > end)
+                return;
+            auto flags = s.number(i + 1, 1);
+            auto id = s.field("Block header", i, header, flags, 0, Kind::Scope);
+            auto cursor = i + 2;
+            if (flags & 64)
+                (void)vli(s, cursor, i + header);
+            if (flags & 128)
+                (void)vli(s, cursor, i + header);
+            for (unsigned k = 0; k <= (flags & 3); ++k) {
+                auto at = cursor;
+                auto filter = vli(s, cursor, i + header);
+                auto size = vli(s, cursor, i + header);
+                if (!filter || !size || *size > i + header - cursor)
+                    return;
+                cursor += size_t(*size);
+                s.field(*filter == 33          ? "LZMA2"
+                                : *filter == 3 ? "Delta"
+                                : *filter == 5 ? "PowerPC"
+                                               : "ARM",
+                        at, cursor - at, *filter, id);
+            }
+            i = chunks(s, i + header, 0);
+            if (!i)
+                return;
+            i = (i + 3) & ~size_t(3);
+            if (checkSize)
+                s.field(checkSize == 4 ? "CRC32" : "CRC64", i, checkSize, s.number(i, checkSize), 0,
+                        Kind::Integrity);
+            i += checkSize;
+            tag = s.number(i, 1);
+        }
+        auto index = i++;
+        auto count = vli(s, i, end);
+        if (!count)
+            return;
+        for (Offset j = 0; j < *count; ++j) {
+            if (!vli(s, i, end) || !vli(s, i, end))
+                return;
+        }
+        i = ((i + 3) & ~size_t(3)) + 4;
+        s.field("Index", index, i - index, *count);
+        s.field("Footer", i, 12);
+        i += 12;
+        auto padding = i;
+        while (i < end && !s.number(i, 1)) {
+            if (i % 65536 == 0 && !s.active())
+                return;
+            ++i;
+        }
+        if (padding != i)
+            s.field("Stream padding", padding, i - padding);
+    }
+}
+void brotliFields(Inspection &s)
+{
+    if (s.bytes.empty())
+        return;
+    auto byte = s.number(0, 1);
+    auto high = (byte >> 1) & 7, low = (byte >> 4) & 7;
+    auto exponent = !(byte & 1) ? 16 : high ? 17 + high : low ? 8 + low : 17;
+    Offset width = !(byte & 1) ? 1u : high ? 4u : 7u;
+    s.a.add({ 0, 0, Kind::Field, "Window exponent", { 0, width }, exponent, { }, Order::Lsb },
+            s.limits);
+    s.field("Brotli stream", 0, s.bytes.size(), s.a.blocks, 0, Kind::Scope,
+            "Meta-block count · no checksum");
+}
+} // namespace
+void inspectStream(Source &source, Analysis &a, const Limits &l, StopToken stop)
+{
+    Inspection s{ a, l, stop };
+    if (!s.load(source))
+        return;
+    switch (a.format) {
+    case Format::Zstd:
+        zstdFields(s);
+        return stream<zstd::decoder>(source, s,
+                                     zstd::limits{ l.output, l.input, dictionaryCap, l.metadata });
+    case Format::Xz:
+        stream<xz::decoder>(source, s,
+                            xz::limits{ .max_output_bytes_ = l.output,
+                                        .max_input_bytes_ = l.input,
+                                        .max_metadata_bytes_ = l.metadata,
+                                        .max_dictionary_bytes_ = dictionaryCap });
+        if (a.status == Status::Complete)
+            xzFields(s);
+        return;
+    case Format::Brotli:
+        stream<brotli::decoder>(source, s, brotli::limits{ l.output, l.input, l.metadata });
+        brotliFields(s);
+        break;
+    case Format::Lzma2:
+    case Format::RawLzma:
+    case Format::Lzma: {
+        if (a.format != Format::Lzma && (l.dictionary < 4096 || l.dictionary > dictionaryCap))
+            return a.fail(Status::Limit, "Choose a raw dictionary from 4096 to 16777216 bytes");
+        if (a.format == Format::Lzma2) {
+            chunks(s, 0, 0);
+            stream<lzma2::decoder>(source, s,
+                                   lzma2::limits{ .max_output_bytes_ = l.output,
+                                                  .max_input_bytes_ = l.input,
+                                                  .dictionary_size_ = l.dictionary });
+            break;
+        }
+        lzma::limits caps{ l.output, l.input, dictionaryCap, 12 };
+        if (a.format == Format::RawLzma) {
+            if (l.lc > 8 || l.lp > 4 || l.pb > 4)
+                return a.fail(Status::Invalid, "Invalid literal or position properties");
+            caps.raw_ = lzma::raw_stream{ { l.dictionary, l.lc, l.lp, l.pb } };
+            if (l.rawSize != UINT64_MAX)
+                caps.raw_->size_ = l.rawSize;
+            s.field("Raw LZMA1", 0, a.size, l.dictionary);
+        } else {
+            auto p = s.number(0, 1);
+            s.field("Properties", 0, 1, p, 0, Kind::Field,
+                    "lc " + std::to_string(p % 9) + " · lp " + std::to_string((p / 9) % 5)
+                            + " · pb " + std::to_string(p / 45));
+            s.field("Dictionary", 1, 4, s.number(1, 4));
+            auto n = s.number(5, 8);
+            s.field(n == UINT64_MAX ? "Unknown output size" : "Output size", 5, 8, n);
+        }
+        stream<lzma::decoder>(source, s, caps);
+        break;
+    }
+    default:
+        return a.fail(Status::Unsupported, "Unknown stream");
+    }
+    a.verified = 0;
+    a.description = "No checksum";
+}
+} // namespace dacoviewer

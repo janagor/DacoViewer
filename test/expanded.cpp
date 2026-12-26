@@ -77,3 +77,43 @@ TEST_CASE("PNG child trace excludes chunk CRCs and never maps filtered output to
             CHECK(n.bits.begin >= 54 * 8);
         }
 }
+TEST_CASE("Raw LZMA needs explicit properties and does not become verified")
+{
+    for (auto raw : { Format::RawLzma, Format::Lzma2 }) {
+        Memory source(vectorBytes(raw == Format::RawLzma ? "raw1" : "raw2"));
+        CHECK(analyze(source, raw).status == Status::Limit);
+        Limits limits;
+        limits.dictionary = 4096;
+        auto result = analyze(source, raw, limits);
+        REQUIRE(result.status == Status::Complete);
+        CHECK(result.verified == 0);
+        CHECK(result.preview == Bytes{ Byte{ 'A' }, Byte{ 'B' }, Byte{ 'C' }, Byte{ 'D' } });
+        limits.dictionary = UINT32_MAX;
+        CHECK(analyze(source, raw, limits).status == Status::Limit);
+    }
+    Memory alone(vectorBytes("sample.lzma"));
+    CHECK(analyze(alone).format == Format::Raw);
+    Memory brotli(vectorBytes("sample.br"));
+    CHECK(analyze(brotli).format != Format::Brotli);
+}
+TEST_CASE("Concatenation and skippable metadata do not change output checks")
+{
+    for (auto name : { "sample.zst", "sample.xz" }) {
+        auto first = vectorBytes(name);
+        Bytes wire = first;
+        if (wire.size() == 17) {
+            for (auto c : { 0x50, 0x2a, 0x4d, 0x18, 1, 0, 0, 0, 0x41 })
+                wire.push_back(Byte(c));
+        } else
+            wire.resize(wire.size() + 4);
+        wire.insert(wire.end(), first.begin(), first.end());
+        Memory source(wire);
+        auto result = analyze(source);
+        REQUIRE(result.status == Status::Complete);
+        CHECK(result.verified == 8);
+        CHECK(result.preview.size() == 8);
+        wire.back() ^= Byte{ 1 };
+        Memory damaged(wire);
+        CHECK(analyze(damaged).status != Status::Complete);
+    }
+}

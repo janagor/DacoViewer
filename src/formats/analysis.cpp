@@ -6,6 +6,7 @@ namespace dacoviewer {
 void scanDrl(Source &, Analysis &, const Limits &, StopToken);
 void summarize(Source &, Analysis &, const Limits &, StopToken);
 #ifdef DACOVIEWER_CODEC
+void inspectStream(Source &, Analysis &, const Limits &, StopToken);
 void inspectImage(Source &, Analysis &, const Limits &, StopToken);
 void inspectArchive(Source &, Analysis &, const Limits &, StopToken);
 void decodeDrl(Source &, Analysis &, const Limits &, StopToken);
@@ -124,8 +125,23 @@ bool drl(std::span<const Byte> bytes)
 {
     return bytes.size() >= 4 && std::memcmp(bytes.data(), "DRL1", 4) == 0;
 }
-void raw(Source &, Analysis &result, const Limits &limits, StopToken)
+void raw(Source &source, Analysis &result, const Limits &limits, StopToken)
 {
+#ifdef DACOVIEWER_CODEC
+    if (source.size() >= 13) {
+        Byte header[5]{ };
+        if (readExact(source, 0, header) == Status::Complete
+            && std::to_integer<unsigned>(header[0]) < 225) {
+            unsigned size = 0;
+            for (unsigned i = 1; i < 5; ++i)
+                size |= std::to_integer<unsigned>(header[i]) << ((i - 1) * 8);
+            if (size >= 4096 && size <= 1u << 24 && (size & (size - 1)) == 0)
+                result.description = "Possible .lzma header · choose LZMA to confirm";
+        }
+    }
+#else
+    (void)source;
+#endif
     result.add({ 0, 0, Kind::Scope, "Raw bytes", { 0, result.size * 8 } }, limits);
 }
 } // namespace
@@ -166,6 +182,19 @@ std::span<const Descriptor> formats()
                               && (p[3] == Byte{ 42 } || p[3] == Byte{ 43 })));
           },
           inspectImage },
+        { Format::Zstd, "Zstandard",
+          [](Prefix p) {
+              return starts(p, "\050\265\057\375")
+                      || (p.size() >= 4 && (std::to_integer<unsigned>(p[0]) & 240) == 80
+                          && starts(p.subspan(1), "\052\115\030"));
+          },
+          inspectStream },
+        { Format::Lzma, "LZMA (.lzma)", manual, inspectStream },
+        { Format::RawLzma, "Raw LZMA1", manual, inspectStream },
+        { Format::Lzma2, "Raw LZMA2", manual, inspectStream },
+        { Format::Xz, "XZ", [](Prefix p) { return starts(p, std::string_view("\3757zXZ\0", 6)); },
+          inspectStream },
+        { Format::Brotli, "Brotli", manual, inspectStream },
 #endif
         { Format::Raw, "Raw", [](std::span<const Byte>) { return true; }, raw }
     };

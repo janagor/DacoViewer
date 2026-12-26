@@ -321,6 +321,20 @@ bool Controller::failed() const
     return m_snapshot && m_snapshot->status != Status::Structure
             && m_snapshot->status != Status::Complete;
 }
+void Controller::applyRaw(int mode, unsigned dictionary, unsigned lc, unsigned lp, unsigned pb,
+                          QString size)
+{
+    if (!rawVersion(mode))
+        return;
+    m_limits.dictionary = dictionary;
+    m_limits.lc = lc;
+    m_limits.lp = lp;
+    m_limits.pb = pb;
+    m_limits.rawSize = rawVersion(mode) == 1 && !size.trimmed().isEmpty()
+            ? parseOffset(size).value_or(UINT64_MAX)
+            : UINT64_MAX;
+    reopen(mode);
+}
 QStringList Controller::formatNames() const
 {
     QStringList names{ "Detect format" };

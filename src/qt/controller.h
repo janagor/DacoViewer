@@ -41,6 +41,12 @@ public:
     Q_INVOKABLE QString pixel(double x, double y) const;
     QString summary() const;
     QStringList formatNames() const;
+    Q_INVOKABLE int rawVersion(int mode) const
+    {
+        return Format(mode) == Format::RawLzma ? 1 : Format(mode) == Format::Lzma2 ? 2 : 0;
+    }
+    Q_INVOKABLE void applyRaw(int mode, unsigned dictionary, unsigned lc, unsigned lp, unsigned pb,
+                              QString size);
     bool canReplay() const { return m_snapshot && m_snapshot->format <= Format::Gzip; }
     bool canInspect() const { return m_selected && m_selected->kind == Kind::Unit; }
     Q_INVOKABLE void inspectUnit();

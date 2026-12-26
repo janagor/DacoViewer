@@ -276,6 +276,38 @@ ApplicationWindow {
         anchors.fill: parent
         anchors.margins: 20
         spacing: 12
+        RowLayout {
+            visible: session.rawVersion(format.currentIndex) > 0
+            Label { text: "Dictionary bytes" }
+            SpinBox {
+                id: dictionary
+                editable: true
+                from: 4096
+                to: 16777216
+                value: 8388608
+                stepSize: 4096
+                implicitWidth: 180
+            }
+            RowLayout {
+                visible: session.rawVersion(format.currentIndex) === 1
+                Label { text: "lc" }
+                SpinBox { id: lc; from: 0; to: 8; value: 3 }
+                Label { text: "lp" }
+                SpinBox { id: lp; from: 0; to: 4 }
+                Label { text: "pb" }
+                SpinBox { id: pb; from: 0; to: 4; value: 2 }
+                TextField {
+                    id: rawLength
+                    placeholderText: "Output size or blank"
+                    validator: IntValidator { bottom: 0; top: 536870912 }
+                }
+            }
+            Button {
+                text: "Apply"
+                enabled: rawLength.acceptableInput || !rawLength.text || session.rawVersion(format.currentIndex) === 2
+                onClicked: session.applyRaw(format.currentIndex, dictionary.value, lc.value, lp.value, pb.value, rawLength.text)
+            }
+        }
         ProgressBar {
             Layout.fillWidth: true
             indeterminate: session.busy

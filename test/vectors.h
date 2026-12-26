@@ -12,10 +12,19 @@ struct Example
     Format mode = Format::Auto;
 };
 constexpr Example examples[] = {
-    { "two.zip", Format::Zip, 2, 4 },     { "wide.zip", Format::Zip, 2, 4 },
-    { "sample.tar", Format::Tar, 1, 4 },  { "sample.qoi", Format::Qoi, 0, 6 },
-    { "split.png", Format::Png, 0, 6 },   { "sample.gif", Format::Gif, 2, 8 },
+    { "two.zip", Format::Zip, 2, 4 },
+    { "wide.zip", Format::Zip, 2, 4 },
+    { "sample.tar", Format::Tar, 1, 4 },
+    { "sample.qoi", Format::Qoi, 0, 6 },
+    { "split.png", Format::Png, 0, 6 },
+    { "sample.gif", Format::Gif, 2, 8 },
     { "sample.tif", Format::Tiff, 2, 6 },
+    { "sample.zst", Format::Zstd, 0, 4 },
+    { "sample.lzma", Format::Lzma, 0, 4, Format::Lzma },
+    { "raw1", Format::RawLzma, 0, 4, Format::RawLzma },
+    { "raw2", Format::Lzma2, 0, 4, Format::Lzma2 },
+    { "sample.xz", Format::Xz, 0, 4 },
+    { "sample.br", Format::Brotli, 0, 4, Format::Brotli },
 };
 inline Bytes vectorBytes(std::string_view name)
 {
