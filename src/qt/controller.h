@@ -118,6 +118,7 @@ private:
     Structure m_tree;
     ByteRows m_input, m_output{ true };
     Offset m_generation = 0;
+    unsigned m_requestedUnit = 0;
     Snapshot m_snapshot;
     const Node *m_selected = nullptr;
     bool m_busy = false;

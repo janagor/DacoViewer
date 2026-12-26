@@ -123,6 +123,7 @@ Controller::Controller()
 void Controller::clear()
 {
     ++m_generation;
+    m_requestedUnit = 0;
     m_busy = false;
     m_input.reset(m_generation, 0);
     m_output.reset(m_generation, 0);
@@ -215,7 +216,15 @@ void Controller::poll()
         m_snapshot = snapshot;
         m_busy = false;
         buildIndex();
-        emit selected();
+        // A replacement may omit a record or fail before reaching it. Keep
+        // the request in the summary even if the tree cannot restore it.
+        auto selection = std::ranges::find_if(snapshot->nodes, [&](const Node &node) {
+            return m_requestedUnit && node.kind == Kind::Unit && node.value == m_requestedUnit;
+        });
+        if (selection != snapshot->nodes.end())
+            choose(QString::number(selection->id));
+        else
+            emit selected();
         emit changed();
     }
     if (auto count = m_worker.pendingRecords(); m_busy && count) {
@@ -354,8 +363,9 @@ void Controller::inspectUnit()
     auto generation = m_generation;
     auto format = m_snapshot->format;
     clear();
+    m_requestedUnit = limits.unit;
     m_busy = true;
-    m_message = "Inspecting selection…";
+    m_message = QString("Inspecting selection %1…").arg(m_requestedUnit);
     m_worker.open({ m_generation, { }, format, limits, generation });
     emit changed();
 }
@@ -393,12 +403,21 @@ QString Controller::summary() const
     if (!m_snapshot)
         return m_message;
     const auto &a = *m_snapshot;
-    if (a.status == Status::Io)
-        return QString::fromStdString(a.diagnostic);
+    if (a.status == Status::Io) {
+        auto label = m_requestedUnit ? QString("Selection %1 · ").arg(m_requestedUnit) : QString();
+        return label + QString::fromStdString(a.diagnostic);
+    }
     QString format;
     for (auto &entry : formats())
         if (entry.format == a.format)
             format = QString::fromUtf8(entry.name.data(), qsizetype(entry.name.size()));
+    if (m_requestedUnit) {
+        if ((a.format >= Format::Zip && a.format <= Format::TarBzip)
+            || a.format == Format::SevenZip)
+            format += QString(" · Entry %1").arg(m_requestedUnit);
+        else if (!a.unit)
+            format += QString(" · Selection %1").arg(m_requestedUnit);
+    }
     QString state = a.status == Status::Structure ? "Structure only · unchecked"
             : a.status == Status::Complete        ? "Complete"
                                                   : QString::fromStdString(a.diagnostic);

@@ -95,6 +95,18 @@ int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
             loop.exec();
         return !controller.failed();
     };
+    auto selectUnit = [&](unsigned ordinal) {
+        auto *model = controller.structure();
+        unsigned units = 0;
+        for (int row = 0; row < model->rowCount(); ++row) {
+            controller.chooseIndex(model->index(row, 0));
+            if (controller.canInspect() && ++units == ordinal) {
+                controller.inspectUnit();
+                return true;
+            }
+        }
+        return false;
+    };
     for (auto &example : examples) {
         auto wire = vectorBytes(example.name);
         QFile file(directory.filePath(
@@ -111,18 +123,15 @@ int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
         if (!finish() || controller.canReplay() || controller.canCompare())
             return 18;
         if (example.unit) {
-            auto *model = controller.structure();
-            unsigned units = 0;
-            for (int row = 0; row < model->rowCount(); ++row) {
-                controller.chooseIndex(model->index(row, 0));
-                if (controller.canInspect() && ++units == example.unit)
-                    break;
-            }
-            if (units != example.unit)
+            if (!selectUnit(example.unit))
                 return 19;
-            controller.inspectUnit();
-            if (!finish())
+            if (!finish() || !controller.canInspect())
                 return 20;
+            if ((example.format >= Format::Zip && example.format <= Format::TarBzip)
+                || example.format == Format::SevenZip) {
+                if (!controller.summary().contains(QString("Entry %1").arg(example.unit)))
+                    return 24;
+            }
         }
         if (!controller.output()->rowCount())
             return 21;
@@ -131,6 +140,32 @@ int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
                 return 22;
         } else if (example.format != Format::Flac && !controller.thumbnail().isEmpty())
             return 23;
+    }
+    for (auto format : { Format::Zip, Format::SevenZip, Format::Tar }) {
+        auto wire = vectorBytes(format == Format::Zip                ? "two.zip"
+                                        : format == Format::SevenZip ? "copy.7z"
+                                                                     : "override.tar");
+        if (format == Format::Tar) {
+            Bytes second(wire.begin(), wire.begin() + 2048);
+            wire.insert(wire.begin() + 2048, second.begin(), second.end());
+        } else {
+            wire[format == Format::Zip ? 35 : 32] ^= Byte{ 1 };
+        }
+        QFile file(directory.filePath("selection.bin"));
+        if (!file.open(QIODevice::WriteOnly)
+            || file.write(reinterpret_cast<const char *>(wire.data()), qint64(wire.size()))
+                    != qint64(wire.size()))
+            return 25;
+        file.close();
+        controller.open(QUrl::fromLocalFile(file.fileName()));
+        if (!finish() || !selectUnit(1) || finish() != (format == Format::Tar)
+            || !controller.summary().contains("Entry 1") || !controller.canInspect())
+            return 26;
+        if (format != Format::SevenZip) {
+            if (!selectUnit(2) || !finish() || !controller.summary().contains("Entry 2")
+                || !controller.canInspect() || !controller.detail().startsWith("2  "))
+                return 27;
+        }
     }
 #endif
     return 0;

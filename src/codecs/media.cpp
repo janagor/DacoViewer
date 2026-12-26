@@ -228,8 +228,7 @@ void inspectSeven(Source &source, Analysis &a, const Limits &l, StopToken stop)
     if (a.status != Status::Complete)
         return;
     a.verified = reader->metadata().verified_ ? a.delivered : 0;
-    a.description = "Entry " + to_string(a.unit) + " · replayed "
-            + to_string(reader->replayed_bytes()) + " folder bytes";
+    a.description = "Replayed " + to_string(reader->replayed_bytes()) + " folder bytes";
     if (chosen) {
         auto &node = a.nodes[size_t(chosen - 1)];
         node.output = { 0, a.delivered };

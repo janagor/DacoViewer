@@ -85,7 +85,7 @@ void inspectZip(Inspection &s)
                 || s.number(off + 22, 4) == UINT32_MAX;
         s.field("Data descriptor", at, (width ? 20u : 12u) + (signature ? 4u : 0u), 0, unit);
     }
-    a.description = "Entry " + to_string(l.unit) + " · CRC32 passed";
+    a.description = "CRC32 passed";
     if (selected.method_ == zip::method::deflate)
         s.nested(Format::Deflate, { { start, start + packed } }, payload, true);
 }
