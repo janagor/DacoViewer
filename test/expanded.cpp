@@ -258,3 +258,41 @@ TEST_CASE("Nested and direct packets account for disjoint physical bits")
         }
     }
 }
+TEST_CASE("Selecting a later frame isolates its checksum and links output to physical spans")
+{
+    for (auto format : { Format::Zstd, Format::Xz }) {
+        auto second = vectorBytes(format == Format::Zstd ? "sample.zst" : "sample.xz");
+        Bytes first = vectorBytes("unchecked.xz");
+        if (format == Format::Zstd) {
+            first = second;
+            first[4] ^= Byte{ 4 };
+            first.resize(first.size() - 4);
+            for (auto v : { 0x50, 0x2a, 0x4d, 0x18, 1, 0, 0, 0, 42 })
+                first.push_back(Byte(v));
+        } else
+            first.resize(first.size() + 4);
+        auto start = first.size();
+        first.insert(first.end(), second.begin(), second.end());
+        Memory source(first);
+        auto all = analyze(source);
+        INFO(all.diagnostic);
+        REQUIRE(all.status == Status::Complete);
+        CHECK(all.verified == 0);
+        auto target = [](auto &n) { return n.kind == Kind::Unit && n.value == 2; };
+        auto unit = std::ranges::find_if(all.nodes, target);
+        REQUIRE(unit != all.nodes.end());
+        CHECK(unit->bits == Range{ start * 8, first.size() * 8 });
+        CHECK(unit->output == Range{ 4, 8 });
+        Limits limits;
+        limits.unit = 2;
+        auto selected = analyze(source, format, limits);
+        REQUIRE(selected.status == Status::Complete);
+        CHECK(selected.verified == 4);
+        CHECK(selected.delivered == 4);
+        CHECK(selected.preview == Bytes{ Byte{ 'A' }, Byte{ 'B' }, Byte{ 'C' }, Byte{ 'D' } });
+        auto node = std::ranges::find_if(selected.nodes, target);
+        REQUIRE(node != selected.nodes.end());
+        CHECK(node->output == Range{ 0, 4 });
+        CHECK(node->verified);
+    }
+}

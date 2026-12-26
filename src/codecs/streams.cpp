@@ -25,8 +25,38 @@ void stream(Source &source, Inspection &s, Policy policy)
               return decoder->step(input, final, page, work);
           });
 }
+// Only publish units where the structural reader and the incremental
+// decoder independently agree on the end byte. Skippable Zstd frames
+// advance the decoder counter without acquiring a selectable ordinal.
+struct Boundaries
+{
+    struct Boundary
+    {
+        Offset end, plain;
+    };
+    std::vector<Boundary> ends;
+    unsigned ordinal = 0;
+    Offset selected = 0;
+    void unit(Inspection &s, Offset start, Offset end, bool checked)
+    {
+        auto found = std::ranges::lower_bound(ends, end, { }, &Boundary::end);
+        if (found == ends.end() || found->end != end)
+            return;
+        auto number = ++ordinal;
+        auto label = s.a.format == Format::Xz ? "XZ stream " : "Zstandard frame ";
+        auto id = s.field(label + std::to_string(number), start, end - start, number, 0, Kind::Unit,
+                          checked ? "Checksum passed" : "No payload checksum");
+        if (number == s.limits.unit)
+            selected = id;
+        if (!id || s.limits.unit)
+            return;
+        auto &node = s.a.nodes.back();
+        node.output = { found == ends.begin() ? 0 : std::prev(found)->plain, found->plain };
+        node.mapping = Mapping::Enclosing;
+    }
+};
 // Recover field boundaries from the wire independently of decoder read-ahead.
-void zstdFields(Inspection &s)
+void zstdFields(Inspection &s, Boundaries &frames)
 {
     size_t i = 0;
     while (i + 4 <= s.bytes.size() && s.active()) {
@@ -86,6 +116,7 @@ void zstdFields(Inspection &s)
             s.field("Content checksum", i, 4, s.number(i, 4), 0, Kind::Integrity);
             i += 4;
         }
+        frames.unit(s, at, i, (flags & 4) != 0);
     }
 }
 size_t chunks(Inspection &s, size_t i, Offset parent)
@@ -127,12 +158,13 @@ std::optional<Offset> vli(Inspection &s, size_t &i, size_t end)
     }
     return { };
 }
-void xzFields(Inspection &s)
+void xzFields(Inspection &s, Boundaries &frames)
 {
     // Called after the complete stream, including its index, passed the reader.
     size_t i = 0;
     auto end = s.bytes.size();
     while (i + 12 <= end && s.active()) {
+        auto start = i;
         auto check = s.number(i + 7, 1);
         auto checkSize = check == 1 ? 4u : check == 4 ? 8u : 0u;
         s.field("XZ stream header", i, 12, check);
@@ -184,6 +216,7 @@ void xzFields(Inspection &s)
         s.field("Index", index, i - index, *count);
         s.field("Footer", i, 12);
         i += 12;
+        frames.unit(s, start, i, check != 0);
         auto padding = i;
         while (i < end && !s.number(i, 1)) {
             if (i % 65536 == 0 && !s.active())
@@ -193,6 +226,71 @@ void xzFields(Inspection &s)
         if (padding != i)
             s.field("Stream padding", padding, i - padding);
     }
+}
+template <class Decoder, class Policy>
+void framed(Source &source, Inspection &s, Policy policy)
+{
+    auto &a = s.a;
+    auto decoder = std::make_unique<Decoder>();
+    Bytes scratch(decoder->workspace_size(policy));
+    if (!s.check(decoder->reset(policy, scratch)))
+        return;
+    Boundaries frames;
+    auto maxFrames = std::min<size_t>(s.limits.metadata / sizeof(Boundaries::Boundary), 65536);
+    // One transition per step prevents two complete frames from collapsing
+    // into the same cumulative progress report.
+    drive(source, a, s.limits, s.stop, *decoder, [&](auto input, bool final, auto page, unsigned) {
+        auto result = decoder->step(input, final, page, 1);
+        auto p = decoder->progress();
+        if (p.frames_ > frames.ends.size() && frames.ends.size() < maxFrames)
+            frames.ends.push_back({ p.input_bytes_, p.decoded_bytes_ });
+        return result;
+    });
+    if (a.status != Status::Complete)
+        return;
+    a.extraMetadata += frames.ends.size() * sizeof(Boundaries::Boundary);
+    if (a.format == Format::Zstd)
+        zstdFields(s, frames);
+    else
+        xzFields(s, frames);
+    if (!s.limits.unit || !s.active())
+        return;
+    if (!frames.selected)
+        return a.fail(Status::Limit, "Requested unit unavailable within the index budget");
+    auto &unit = a.nodes[size_t(frames.selected - 1)];
+    auto slice = Slice::make(source, unit.bits.begin / 8, unit.bits.length() / 8);
+    if (!slice)
+        return a.fail(Status::Invalid, "Invalid stream extent");
+    // Reserve the first pass against the same output budget. A fresh
+    // decoder session gives this unit its own integrity prefix.
+    auto budget = s.limits;
+    budget.output -= a.delivered;
+    policy.max_output_bytes_ = budget.output;
+    Analysis child;
+    child.format = a.format;
+    if (!s.check(decoder->reset(policy, scratch)))
+        return;
+    drive(*slice, child, budget, s.stop, *decoder,
+          [&](auto input, bool final, auto page, unsigned work) {
+              return decoder->step(input, final, page, work);
+          });
+    a.unit = s.limits.unit;
+    a.preview = std::move(child.preview);
+    a.stats.plain = child.stats.plain;
+    a.delivered = child.delivered;
+    a.decoded = child.decoded;
+    a.verified = child.verified;
+    a.blocks = child.blocks;
+    a.validatedFrames = child.validatedFrames;
+    a.description = unit.label;
+    if (child.status != Status::Complete) {
+        a.fail(child.status, child.diagnostic,
+               child.errorBit ? std::optional(*child.errorBit + unit.bits.begin) : std::nullopt);
+        return;
+    }
+    unit.output = { 0, a.delivered };
+    unit.mapping = Mapping::Enclosing;
+    unit.verified = a.verified && a.delivered == a.verified;
 }
 void brotliFields(Inspection &s)
 {
@@ -215,18 +313,14 @@ void inspectStream(Source &source, Analysis &a, const Limits &l, StopToken stop)
         return;
     switch (a.format) {
     case Format::Zstd:
-        zstdFields(s);
-        return stream<zstd::decoder>(source, s,
+        return framed<zstd::decoder>(source, s,
                                      zstd::limits{ l.output, l.input, dictionaryCap, l.metadata });
     case Format::Xz:
-        stream<xz::decoder>(source, s,
-                            xz::limits{ .max_output_bytes_ = l.output,
-                                        .max_input_bytes_ = l.input,
-                                        .max_metadata_bytes_ = l.metadata,
-                                        .max_dictionary_bytes_ = dictionaryCap });
-        if (a.status == Status::Complete)
-            xzFields(s);
-        return;
+        return framed<xz::decoder>(source, s,
+                                   xz::limits{ .max_output_bytes_ = l.output,
+                                               .max_input_bytes_ = l.input,
+                                               .max_metadata_bytes_ = l.metadata,
+                                               .max_dictionary_bytes_ = dictionaryCap });
     case Format::Brotli:
         stream<brotli::decoder>(source, s, brotli::limits{ l.output, l.input, l.metadata });
         brotliFields(s);
