@@ -132,7 +132,7 @@ ApplicationWindow {
     Shortcut {
         sequences: [StandardKey.Open]
         enabled: session.available
-        onActivated: picker.open()
+        onActivated: session.browser ? session.pick(format.currentIndex) : picker.open()
     }
     header: ToolBar {
         background: Rectangle {
@@ -152,7 +152,7 @@ ApplicationWindow {
             Button {
                 text: "Open…"
                 enabled: session.available
-                onClicked: picker.open()
+                onClicked: session.browser ? session.pick(format.currentIndex) : picker.open()
             }
             ComboBox {
                 id: format
@@ -168,6 +168,7 @@ ApplicationWindow {
             }
             CheckBox {
                 text: "512 MiB"
+                visible: !session.browser
                 checked: false
                 ToolTip.visible: hovered
                 ToolTip.text: "Allow 512 MiB each of input and output"
@@ -296,7 +297,7 @@ ApplicationWindow {
             Button {
                 text: "Choose file…"
                 enabled: session.available
-                onClicked: picker.open()
+                onClicked: session.browser ? session.pick(format.currentIndex) : picker.open()
             }
         }
         RowLayout {

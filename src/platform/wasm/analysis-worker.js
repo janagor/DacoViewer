@@ -10,6 +10,13 @@ onmessage = async ({ data }) => {
         return;
     const module = await ready;
     const reply = message => postMessage({ ...message, version: protocol, id: data.id });
+    if (data.type === "cancel") { module.file = null; return; }
+    if (data.type === "open") {
+        if (!(data.file instanceof File) || !Number.isSafeInteger(data.file.size) || typeof FileReaderSync !== "function") {
+            reply({type:"error"}); return;
+        }
+        module.file = data.file;
+    }
     if (data.type === "fixture" && data.bytes instanceof Uint8Array && data.bytes.length <= 65536) {
         const ptr = module._malloc(Math.max(1, data.bytes.length));
         try {

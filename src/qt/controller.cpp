@@ -146,6 +146,8 @@ void Controller::cancel()
 void Controller::poll()
 {
 #ifdef __EMSCRIPTEN__
+    if (m_worker.picked())
+        open(QUrl::fromLocalFile("Local file"), m_mode);
     if (m_worker.ready() != m_available
         || (m_worker.failed() && m_message != "Worker unavailable")) {
         m_available = m_worker.ready();
@@ -367,5 +369,21 @@ bool dacoviewer::Controller::canCompare() const
             && m_snapshot->status != Status::Io;
 #else
     return false;
+#endif
+}
+bool dacoviewer::Controller::browser() const
+{
+#ifdef __EMSCRIPTEN__
+    return true;
+#else
+    return false;
+#endif
+}
+void dacoviewer::Controller::pick(int mode)
+{
+    m_mode = mode;
+#ifdef __EMSCRIPTEN__
+    if (m_available)
+        m_worker.pick();
 #endif
 }

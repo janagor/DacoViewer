@@ -8,6 +8,8 @@ public:
     Worker();
     ~Worker();
     bool ready() const;
+    void pick();
+    bool picked();
     bool failed() const;
     void open(Job);
     void cancel();

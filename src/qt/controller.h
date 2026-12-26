@@ -17,6 +17,7 @@ class Controller : public QObject
     Q_PROPERTY(QStringList alternatives READ alternatives NOTIFY selected)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
     Q_PROPERTY(bool available READ available NOTIFY changed)
+    Q_PROPERTY(bool browser READ browser CONSTANT)
     Q_PROPERTY(bool failed READ failed NOTIFY changed)
     Q_PROPERTY(QString name READ name NOTIFY changed)
     Q_PROPERTY(QStringList experiments READ experiments NOTIFY changed)
@@ -48,6 +49,8 @@ public:
     bool available() const { return m_available; }
     bool busy() const { return m_busy; }
     bool failed() const;
+    bool browser() const;
+    Q_INVOKABLE void pick(int mode);
     Q_INVOKABLE void open(QUrl path, int mode = 0);
     Q_INVOKABLE void reopen(int mode = 0)
     {
@@ -97,6 +100,7 @@ private:
     const Node *m_selected = nullptr;
     bool m_busy = false;
     bool m_available = true;
+    int m_mode = 0;
     QString m_message;
 };
 } // namespace dacoviewer
