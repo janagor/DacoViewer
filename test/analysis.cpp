@@ -182,3 +182,39 @@ TEST_CASE("rapid reopen revokes stale results and wakes blocked publishers")
     }
     std::filesystem::remove(path);
 }
+
+#include <random>
+TEST_CASE("deterministic bit mutations agree across file and memory sources")
+{
+    constexpr unsigned seed = 0x44a31u;
+    std::mt19937 random(seed);
+    auto path = "mutations.drl";
+    auto original = example();
+    for (unsigned bit = 0; bit < original.size() * 8; bit++) {
+        auto data = original;
+        data[bit / 8] ^= Byte(1u << (bit % 8));
+        Limits limits;
+        limits.page = 1 + random() % 17;
+        limits.frame = 64;
+        limits.output = 128;
+        std::ofstream(path, std::ios::binary)
+                .write(reinterpret_cast<const char *>(data.data()), std::streamsize(data.size()));
+        auto file = openFile(path, 1);
+        REQUIRE(file);
+        auto actual = analyze(*file, Format::Drl, limits);
+        limits.page = 64;
+        auto reference = inspect(data, limits);
+        CAPTURE(bit);
+        REQUIRE(actual.status == reference.status);
+        CHECK(actual.verified <= actual.delivered);
+        CHECK(actual.delivered <= limits.output);
+        CHECK(actual.preview == reference.preview);
+        for (auto &node : actual.nodes) {
+            CHECK(node.bits.begin <= node.bits.end);
+            CHECK(node.bits.end <= data.size() * 8);
+            if (node.verified)
+                CHECK(node.output.end <= actual.verified);
+        }
+    }
+    std::filesystem::remove(path);
+}
