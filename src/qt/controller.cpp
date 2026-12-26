@@ -2,6 +2,20 @@
 #include <QFileInfo>
 #include <algorithm>
 namespace dacoviewer {
+void Controller::packet(int index)
+{
+    if (index >= 0 && size_t(index) < m_packets.size())
+        choose(QString::number(m_packets[size_t(index)]));
+}
+int Controller::packetIndex() const
+{
+    if (!m_selected)
+        return -1;
+    auto it = std::ranges::lower_bound(m_packets, m_selected->id);
+    if (it == m_packets.end() || *it != m_selected->id)
+        return -1;
+    return int(it - m_packets.begin());
+}
 QVariantMap Controller::statistics(bool decoded) const
 {
     if (!m_snapshot)
@@ -48,6 +62,7 @@ void Controller::clear()
     m_tree.reset({ });
     m_selected = nullptr;
     m_wire.clear();
+    m_packets.clear();
     m_plain.clear();
     m_alternatives.clear();
     m_snapshot.reset();
@@ -105,8 +120,11 @@ void Controller::poll()
 void Controller::buildIndex()
 {
     m_wire.clear();
+    m_packets.clear();
     m_plain.clear();
     for (auto &node : m_snapshot->nodes) {
+        if (node.kind == Kind::Packet)
+            m_packets.push_back(node.id);
         if (node.bits.length())
             m_wire.push_back({ node.bits, 0, &node });
         if (node.output.length())

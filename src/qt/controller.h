@@ -18,6 +18,8 @@ class Controller : public QObject
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
     Q_PROPERTY(bool failed READ failed NOTIFY changed)
     Q_PROPERTY(QString name READ name NOTIFY changed)
+    Q_PROPERTY(int packetCount READ packetCount NOTIFY changed)
+    Q_PROPERTY(int packetIndex READ packetIndex NOTIFY selected)
     Q_PROPERTY(QVariantMap wireStats READ wireStats NOTIFY changed)
     Q_PROPERTY(QVariantMap plainStats READ plainStats NOTIFY changed)
 public:
@@ -27,6 +29,9 @@ public:
     QAbstractItemModel *output() { return &m_output; }
     QString name() const { return m_path.fileName(); }
     QString summary() const;
+    int packetCount() const { return int(m_packets.size()); }
+    int packetIndex() const;
+    Q_INVOKABLE void packet(int index);
     QVariantMap statistics(bool decoded) const;
     QVariantMap wireStats() const { return statistics(false); }
     QVariantMap plainStats() const { return statistics(true); }
@@ -67,6 +72,7 @@ private:
     };
     using Index = std::vector<Entry>;
     Index m_wire, m_plain;
+    std::vector<Offset> m_packets;
     QStringList m_alternatives;
     QUrl m_path;
     Worker m_worker;

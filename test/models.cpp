@@ -50,6 +50,9 @@ int main(int argc, char **argv)
             return 6;
     if (controller.wireStats()["bins"].toList().size() != 256)
         return 16;
+    controller.packet(0);
+    if (controller.packetIndex() != 0)
+        return 17;
     controller.hit(false, 2, 5);
     if (!controller.detail().contains("Repeat"))
         return 7;

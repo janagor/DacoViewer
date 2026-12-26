@@ -338,6 +338,47 @@ ApplicationWindow {
                     Layout.fillHeight: true
                     Layout.preferredHeight: 170
                 }
+                RowLayout {
+                    visible: session.packetCount > 0
+                    Button {
+                        text: "Previous"
+                        enabled: packets.value > 0
+                        onClicked: session.packet(packets.value - 1)
+                    }
+                    Button {
+                        text: playback.running ? "Pause" : "Play"
+                        onClicked: playback.running ? playback.stop() : playback.start()
+                    }
+                    Button {
+                        text: "Next"
+                        enabled: packets.value < packets.to
+                        onClicked: session.packet(packets.value + 1)
+                    }
+                    Slider {
+                        id: packets
+                        from: 0
+                        to: Math.max(0, session.packetCount - 1)
+                        stepSize: 1
+                        snapMode: Slider.SnapAlways
+                        value: Math.max(0, session.packetIndex)
+                        Layout.fillWidth: true
+                        onMoved: session.packet(Math.round(value))
+                    }
+                    Label {
+                        text: (session.packetIndex + 1) + " / " + session.packetCount
+                    }
+                    Timer {
+                        id: playback
+                        interval: 450
+                        repeat: true
+                        onTriggered: {
+                            if (session.packetIndex + 1 >= session.packetCount)
+                                stop();
+                            else
+                                session.packet(session.packetIndex + 1);
+                        }
+                    }
+                }
             }
         }
     }
