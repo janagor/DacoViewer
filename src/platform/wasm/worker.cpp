@@ -8,7 +8,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void viewerPoll(Worker *worker)
         worker->notify();
 }
 // clang-format off
-EM_JS(void, startWorker, (Worker *owner), {
+EM_JS(void, startWorker, (Worker *owner,unsigned capabilities), {
     const bridge = Module.viewer = {state:0, queue:[], owner};
     bridge.schedule = () => {
         if (bridge.scheduled) return;
@@ -25,13 +25,13 @@ EM_JS(void, startWorker, (Worker *owner), {
         {
             if (data.id !== undefined && bridge.id !== data.id) return;
             bridge.schedule();
-            if (data.type === "sessionError" && data.version === 1 && data.id) {
+            if (data.type === "sessionError" && data.version === 2 && data.id) {
                 bridge.file = null;
                 bridge.id = "";
                 bridge.queue = [{kind: data.reason === "size" ? -2 : -1}];
                 return;
             }
-            if (data.version !== 1 || data.type === "error") {
+            if (data.version !== 2 || data.type === "error") {
                 bridge.state = -1;
                 return;
             }
@@ -43,7 +43,7 @@ EM_JS(void, startWorker, (Worker *owner), {
                 bridge.queue.push(data);
             }
             if (data.type === "ready")
-                bridge.state = data.codecs === 4 ? 1 : -1;
+                bridge.state = data.codecs === capabilities ? 1 : -1;
         };
     } catch (e) {
         bridge.state = -1;
@@ -52,7 +52,7 @@ EM_JS(void, startWorker, (Worker *owner), {
 });
 Worker::Worker()
 {
-    startWorker(this);
+    startWorker(this,unsigned(formats().size()));
 }
 Worker::~Worker()
 {
@@ -95,15 +95,16 @@ bool Worker::picked(){
  });
 }
 
-EM_JS(void, submit,(const char *id,int mode,double detail),{
+EM_JS(void, submit,(const char *id,int mode,double detail,unsigned unit,unsigned dictionary,unsigned lc,unsigned lp,unsigned pb,unsigned low,unsigned high),{
     const bridge=Module.viewer;
     bridge.id=UTF8ToString(id);
     bridge.queue=[];
-    bridge.worker.postMessage({type:"open",version:1,id:bridge.id,file:bridge.file,format:mode,detail});
+    bridge.worker.postMessage({type:"open",version:2,id:bridge.id,file:bridge.file,format:mode,detail,options:[unit,dictionary,lc,lp,pb,low,high]});
 });
 void Worker::open(Job job){
     m_generation=job.generation;m_pending.reset();
-    submit(std::to_string(job.generation).c_str(),int(job.format),double(job.limits.detailFrom));
+    auto &l=job.limits;
+    submit(std::to_string(job.generation).c_str(),int(job.format),double(l.detailFrom),l.unit,l.dictionary,l.lc,l.lp,l.pb,unsigned(l.rawSize),unsigned(l.rawSize>>32));
 }
 void Worker::cancel(){
     m_pending.reset();
@@ -113,7 +114,7 @@ void Worker::cancel(){
         bridge.nextFile=null;
         bridge.pending=false;
         bridge.queue=[];
-        bridge.worker?.postMessage({type:"cancel",id:bridge.id,version:1});
+        bridge.worker?.postMessage({type:"cancel",id:bridge.id,version:2});
         bridge.id="";
     });
 }
@@ -127,12 +128,12 @@ EM_JS(int,receive,(Byte* target,unsigned *size,double *offset),{
     HEAPU32[size>>2]=data.bytes.length;
     HEAPF64[offset>>3]=data.offset;
     if(data.kind>0 && data.kind<4)
-        bridge.worker.postMessage({type:"credit",id:bridge.id,version:1});
+        bridge.worker.postMessage({type:"credit",id:bridge.id,version:2});
     return data.kind;
 });
 EM_JS(void,request,(double offset),{
  const bridge=Module.viewer;
- bridge.worker.postMessage({type:"page",id:bridge.id,version:1,offset});
+ bridge.worker.postMessage({type:"page",id:bridge.id,version:2,offset});
 });
 // clang-format on
 bool Worker::page(Offset generation, Offset offset)
@@ -177,8 +178,9 @@ std::optional<Reply> Worker::poll()
     case protocol::Type::Header:
         m_pending = std::make_shared<Analysis>();
         protocol::header(reader, *m_pending);
-        if (!reader.done() || !bitCount(m_pending->size)
-            || m_pending->verified > m_pending->delivered)
+        if (!reader.done() || m_pending->thumbWidth > 112 || m_pending->thumbHeight > 112
+            || m_pending->thumbnail.size() != 4 * m_pending->thumbWidth * m_pending->thumbHeight
+            || !bitCount(m_pending->size) || m_pending->verified > m_pending->delivered)
             return failure();
         m_pending->generation = m_generation;
         break;

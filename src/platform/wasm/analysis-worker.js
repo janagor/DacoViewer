@@ -1,8 +1,8 @@
 "use strict";
 importScripts("analyzer.js");
-const protocol = 1;
+const protocol = 2;
 const ready = createAnalyzer();
-ready.then(() => postMessage({ version: protocol, type: "ready", codecs: 4 }))
+ready.then(module => postMessage({ version: protocol, type: "ready", codecs: module._capabilities() }))
     .catch(() => postMessage({ version: protocol, type: "error" }));
 
 let generation = "";
@@ -58,6 +58,12 @@ async function drain(module) {
             nextPacket = -1;
             try {
                 page(module.file, job.id, 0);
+                const args = job.options || [0,0,3,0,2,-1,-1];
+                if (!Array.isArray(args) || args.length !== 7 || !args.every(Number.isSafeInteger)) {
+                    sessionError(module, job.id, "options");
+                    continue;
+                }
+                module._options(...args);
                 const status = await module.ccall("openLocal", "number", ["number","number","number"],
                     [job.file.size, job.format, job.detail || 0], {async:true});
                 if (generation !== job.id || module.cancelled) continue;

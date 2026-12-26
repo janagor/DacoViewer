@@ -1,5 +1,6 @@
 #include <dacoviewer/analysis.h>
 #include <charconv>
+#include "vectors.h"
 #include <iostream>
 
 using namespace dacoviewer;
@@ -24,6 +25,19 @@ constexpr Fixture corpus[] = {
 } // namespace
 int main()
 {
+    for (auto &sample : examples) {
+        Memory source(vectorBytes(sample.name));
+        Limits limits;
+        limits.unit = sample.unit;
+        limits.dictionary = 4096;
+        auto a = analyze(source, sample.mode, limits);
+        std::cout << sample.name << " status=" << int(a.status) << " " << a.diagnostic
+                  << " delivered=" << a.delivered << " verified=" << a.verified
+                  << " nodes=" << a.nodes.size() << " " << a.description << "\n";
+        if (a.status != Status::Complete || a.format != sample.format
+            || a.delivered != sample.length || a.preview.size() != sample.length)
+            return 4;
+    }
     for (auto &fixture : corpus) {
         Bytes bytes;
         for (size_t i = 0; i < fixture.wire.size(); i += 2) {

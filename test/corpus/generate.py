@@ -1,0 +1,66 @@
+"""Generate small local fixtures using independent command line tools."""
+import io
+import lzma
+import os
+import struct
+import subprocess
+import tarfile
+import tempfile
+import zipfile
+import zlib
+from pathlib import Path
+
+
+def tool(*args, data=b''):
+    return subprocess.run(args, input=data, capture_output=True, check=True).stdout
+
+
+def chunk(name, body):
+    return struct.pack('>I', len(body)) + name + body + struct.pack('>I', zlib.crc32(name + body))
+
+
+def generate():
+    data = b'ABCD'
+    with zipfile.ZipFile('two.zip', 'w') as archive:
+        archive.writestr(zipfile.ZipInfo('same'), b'first')
+        archive.writestr(zipfile.ZipInfo('same'), data, zipfile.ZIP_DEFLATED)
+    path = Path('two.zip')
+    wire, end = path.read_bytes()[:-22], path.read_bytes()[-22:]
+    record = struct.pack('<4sQHHIIQQ', b'PK\x06\x06', 44, 45, 45, 0, 0, 2, 2) + struct.pack('<QQ', *struct.unpack('<II', end[12:20]))
+    locator = struct.pack('<4sIQI', b'PK\x06\x07', 0, len(wire), 1)
+    Path('wide.zip').write_bytes(wire + record + locator + end[:8] + bytes([255]) * 12 + end[-2:])
+    with tarfile.open('sample.tar', 'w', format=tarfile.PAX_FORMAT) as tar:
+        info = tarfile.TarInfo('a' * 110)
+        info.size = len(data)
+        tar.addfile(info, io.BytesIO(data))
+    pixels = bytes.fromhex('ff000000ff00')
+    z = zlib.compress(b'\0' + pixels)
+    Path('split.png').write_bytes(bytes.fromhex('89504e470d0a1a0a') +
+        chunk(b'IHDR', struct.pack('>IIBBBBB', 2, 1, 8, 2, 0, 0, 0)) +
+        chunk(b'IDAT', z[:1]) + chunk(b'IDAT', z[1:]) + chunk(b'IEND', b''))
+    Path('sample.qoi').write_bytes(b'qoif' + struct.pack('>IIBB', 2, 1, 3, 0)
+        + b'\xfe' + pixels[:3] + b'\xfe' + pixels[3:] + bytes(7) + b'\1')
+    Path('sample.gif').write_bytes(tool('magick', '-size', '2x1', 'xc:red', 'xc:lime', 'gif:-'))
+    Path('sample.tif').write_bytes(tool('magick', '-size', '2x1', 'xc:red', 'xc:lime', '-depth', '8', '-type', 'TrueColor', '-compress', 'None', 'tiff:-'))
+    Path('sample.zst').write_bytes(tool('zstd', '-q', '-c', data=data))
+    Path('sample.br').write_bytes(tool('brotli', '-c', data=data))
+    Path('sample.lzma').write_bytes(lzma.compress(data, format=lzma.FORMAT_ALONE))
+    Path('sample.xz').write_bytes(lzma.compress(data))
+    for label, method in [('raw1', lzma.FILTER_LZMA1), ('raw2', lzma.FILTER_LZMA2)]:
+        Path(label).write_bytes(lzma.compress(data, format=lzma.FORMAT_RAW, filters=[dict(id=method, dict_size=4096)]))
+    samples = struct.pack('<hhhh', -32768, 0, 32767, 1)
+    Path('sample.flac').write_bytes(tool('flac', '--silent', '--no-padding', '--no-seektable',
+        '--force-raw-format', '--endian=little', '--sign=signed', '--channels=1', '--bps=16',
+        '--sample-rate=8000', '-c', '-', data=samples))
+    with tempfile.TemporaryDirectory() as temp:
+        dest = Path('sample.7z').resolve()
+        os.chdir(temp)
+        Path('a').write_bytes(b'first')
+        Path('b').write_bytes(data)
+        tool('7zz', 'a', '-mtm=off', '-m0=LZMA2:d=12', '-ms=on', '-mhc=on', str(Path('data.7z')), 'a', 'b')
+        dest.write_bytes(Path('data.7z').read_bytes())
+
+
+if __name__ == '__main__':
+    os.chdir(Path(__file__).parent)
+    generate()

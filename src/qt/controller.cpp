@@ -232,7 +232,7 @@ void Controller::buildIndex()
     for (auto &node : m_snapshot->nodes) {
         if (node.kind == Kind::End)
             continue;
-        if (node.kind == Kind::Packet)
+        if (node.kind == Kind::Packet && m_snapshot->format <= Format::Gzip)
             m_packets.push_back(node.id);
         if (node.bits.length())
             m_wire.push_back({ node.bits, 0, &node });
@@ -319,6 +319,30 @@ bool Controller::failed() const
     return m_snapshot && m_snapshot->status != Status::Structure
             && m_snapshot->status != Status::Complete;
 }
+QStringList Controller::formatNames() const
+{
+    QStringList names{ "Detect format" };
+    for (size_t i = 1; i <= formats().size(); ++i) {
+        for (const auto &entry : formats())
+            if (size_t(entry.format) == i)
+                names.append(QString::fromUtf8(entry.name.data(), qsizetype(entry.name.size())));
+    }
+    return names;
+}
+void Controller::inspectUnit()
+{
+    if (!canInspect() || m_busy)
+        return;
+    auto limits = m_limits;
+    limits.unit = unsigned(m_selected->value);
+    auto generation = m_generation;
+    auto format = m_snapshot->format;
+    clear();
+    m_busy = true;
+    m_message = "Inspecting selection…";
+    m_worker.open({ m_generation, { }, format, limits, generation });
+    emit changed();
+}
 QString Controller::summary() const
 {
     if (!m_snapshot)
@@ -341,7 +365,9 @@ QString Controller::summary() const
                         .arg(state)
                         .arg(a.delivered)
                         .arg(a.verified);
-    if (a.members)
+    if (!a.description.empty())
+        text += "   ·   " + QString::fromStdString(a.description);
+    if (a.members && a.format <= Format::Gzip)
         text += QString("   ·   %1 verified members").arg(a.members);
     if (m_experiment)
         text.prepend("New encoding · ");
@@ -368,11 +394,12 @@ QString Controller::detail() const
         text += QString("\nOutput [%1, %2)   ·   %3")
                         .arg(n.output.begin)
                         .arg(n.output.end)
-                        .arg(n.kind == Kind::Integrity             ? "Covered by integrity check"
-                                     : n.kind == Kind::End         ? "Stream extent"
-                                     : n.verified                  ? "Verified"
-                                     : n.mapping == Mapping::Exact ? "Exact · unchecked"
-                                                                   : "Proposed");
+                        .arg(n.kind == Kind::Integrity     ? "Covered by integrity check"
+                                     : n.kind == Kind::End ? "Stream extent"
+                                     : n.mapping == Mapping::Enclosing ? "Enclosing range"
+                                     : n.verified                      ? "Verified"
+                                     : n.mapping == Mapping::Exact     ? "Exact · unchecked"
+                                                                       : "Proposed");
     else
         text += "\nNo linked output";
     if (n.label == "Repeat")
@@ -399,7 +426,7 @@ QString Controller::detail() const
 void dacoviewer::Controller::replay(QString offset)
 {
     const auto at = parseOffset(offset);
-    if (!at || !m_snapshot || *at >= m_snapshot->size || *at >= m_limits.input)
+    if (!at || !canReplay() || *at >= m_snapshot->size || *at >= m_limits.input)
         return;
     auto format = m_snapshot->format;
     auto generation = m_generation;
@@ -414,7 +441,7 @@ void dacoviewer::Controller::replay(QString offset)
 bool dacoviewer::Controller::canCompare() const
 {
 #ifdef DACOVIEWER_CODEC
-    return !m_busy && m_snapshot && m_snapshot->size <= (1u << 20) && !m_experiment
+    return !m_busy && canReplay() && m_snapshot->size <= (1u << 20) && !m_experiment
             && m_snapshot->status != Status::Io;
 #else
     return false;

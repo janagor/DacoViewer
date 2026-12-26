@@ -12,6 +12,9 @@ class Controller : public QObject
     Q_PROPERTY(QAbstractItemModel *structure READ structure CONSTANT)
     Q_PROPERTY(QAbstractItemModel *input READ input CONSTANT)
     Q_PROPERTY(QAbstractItemModel *output READ output CONSTANT)
+    Q_PROPERTY(QStringList formatNames READ formatNames CONSTANT)
+    Q_PROPERTY(bool canReplay READ canReplay NOTIFY changed)
+    Q_PROPERTY(bool canInspect READ canInspect NOTIFY selected)
     Q_PROPERTY(QString summary READ summary NOTIFY changed)
     Q_PROPERTY(QString detail READ detail NOTIFY selected)
     Q_PROPERTY(QString selectedId READ selectedId NOTIFY selected)
@@ -34,6 +37,10 @@ public:
     QAbstractItemModel *output() { return &m_output; }
     QString name() const { return m_path.fileName(); }
     QString summary() const;
+    QStringList formatNames() const;
+    bool canReplay() const { return m_snapshot && m_snapshot->format <= Format::Gzip; }
+    bool canInspect() const { return m_selected && m_selected->kind == Kind::Unit; }
+    Q_INVOKABLE void inspectUnit();
     QStringList experiments() const;
     bool canCompare() const;
     Q_INVOKABLE void compare();

@@ -7,7 +7,7 @@
 // Both endpoints are compiled for the same little-endian wasm32 target.
 namespace dacoviewer::protocol {
 constexpr size_t maxBytes = 65536;
-constexpr unsigned batchSize = 64;
+constexpr unsigned batchSize = 32;
 enum class Type : uint8_t { Header, Records, Preview, Complete, Page };
 struct Writer
 {
@@ -62,7 +62,7 @@ struct Reader
     {
         uint32_t size = 0;
         scalar(size);
-        if (size > 512 || size > bytes.size()) {
+        if (size > (std::is_same_v<T, Bytes> ? 112 * 112 * 4 : 512) || size > bytes.size()) {
             ok = false;
             return;
         }
@@ -79,6 +79,9 @@ void header(IO &io, Analysis &a)
     io(a.size, a.format, a.status, a.omitted, a.firstOmitted, a.frames, a.expected, a.consumed,
        a.logicalBits, a.reserved, a.decoded, a.delivered, a.verified, a.validatedFrames, a.blocks,
        a.members, a.code, a.field);
+    io(a.unit, a.width, a.height, a.thumbWidth, a.thumbHeight);
+    io.string(a.description);
+    io.string(a.thumbnail);
     io.string(a.diagnostic);
     Offset error = a.errorBit.value_or(UINT64_MAX);
     io(error);

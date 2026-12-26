@@ -35,6 +35,7 @@ private:
 };
 // clang-format on
 Offset detail = 0;
+Limits requested = browserLimits();
 double nextYield = 0;
 unsigned stackSample = 0;
 bool cancelled()
@@ -56,12 +57,28 @@ EMSCRIPTEN_KEEPALIVE unsigned sampledStack()
 {
     return stackSample;
 }
+EMSCRIPTEN_KEEPALIVE unsigned capabilities()
+{
+    return unsigned(formats().size());
+}
+EMSCRIPTEN_KEEPALIVE void options(unsigned unit, unsigned dictionary, unsigned lc, unsigned lp,
+                                  unsigned pb, unsigned low, unsigned high)
+{
+    requested.unit = unit;
+    requested.dictionary = dictionary;
+    requested.lc = lc;
+    requested.lp = lp;
+    requested.pb = pb;
+    requested.rawSize = (Offset(high) << 32) | low;
+}
 EMSCRIPTEN_KEEPALIVE int inspect(unsigned format)
 {
-    if (!input || format > unsigned(Format::Gzip))
+    if (!input || format > capabilities())
         return -1;
     stackSample = 0;
-    auto limits = browserLimits();
+    auto limits = requested;
+    requested = browserLimits();
+    current.reset();
     limits.detailFrom = detail;
     current = std::make_unique<Analysis>(
             analyze(*input, Format(format), limits, StopToken{ cancelled }));

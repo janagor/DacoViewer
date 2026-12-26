@@ -78,7 +78,7 @@ window.Worker = class extends Worker {
         super(...args);
         window.viewerWorker ??= this;
         this.addEventListener("message", ({data}) => {
-            if (data.type === "ready") window.ready = data.version === 1 && data.codecs === 4;
+            if (data.type === "ready") window.ready = data.version === 2 && data.codecs >= 9;
             if (data.type === "error") errors.push("worker");
             if (data.type === "sessionError") sessionErrors.push(data.reason);
             if (data.type === "metrics") report.metrics = data;
@@ -86,7 +86,7 @@ window.Worker = class extends Worker {
             if (data.type !== "batch") return;
             if (data.kind === 5 && data.id === "999") {
                 report.cancel = performance.now();
-                this.postMessage({type:"cancel", version:1, id:data.id});
+                this.postMessage({type:"cancel", version:2, id:data.id});
             }
             if (data.bytes.length > 65536) errors.push("oversize");
             if (data.kind === 5 && !report.first) report.first = performance.now() - report.started;
@@ -95,7 +95,7 @@ window.Worker = class extends Worker {
                 if (data.kind !== 3 || data.bytes.length < 65536)
                     report.parts.push([data.kind, Array.from(data.bytes)]);
                 if (this === window.probe)
-                    this.postMessage({type:"credit", version:1, id:data.id});
+                    this.postMessage({type:"credit", version:2, id:data.id});
             }
         });
     }
@@ -105,7 +105,7 @@ window.resetReport = () => {
 };
 window.openProbe = ([bytes, format, id]) => {
     window.resetReport();
-    probe.postMessage({type:"open", version:1, id, format, measure:true,
+    probe.postMessage({type:"open", version:2, id, format, measure:true,
                        file:new File([new Uint8Array(bytes)], "sample")});
 };
 """
@@ -220,7 +220,7 @@ def faults(browser, url):
         page.wait_for_function("report.done", timeout=5000)
         page.wait_for_timeout(250)
     page.evaluate("""viewerWorker.dispatchEvent(new MessageEvent('message',
-        {data:{version:1,id:'1',type:'sessionError',reason:'read'}}))""")
+        {data:{version:2,id:'1',type:'sessionError',reason:'read'}}))""")
     page.wait_for_timeout(200)
     page.mouse.click(503, 653)
     check_selection(page, True)
@@ -229,7 +229,7 @@ def faults(browser, url):
     failed = browser.new_page(viewport={"width": 1400, "height": 920})
     failed.add_init_script(monitor)
     failed.route("**/analysis-worker.js", lambda route: route.fulfill(
-        content_type="application/javascript", body='postMessage({version:1,type:"error"})'))
+        content_type="application/javascript", body='postMessage({version:2,type:"error"})'))
     failed.goto(url)
     failed.wait_for_function("errors.length > 0", timeout=10000)
     failed.wait_for_timeout(500)

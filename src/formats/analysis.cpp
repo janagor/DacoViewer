@@ -6,6 +6,7 @@ namespace dacoviewer {
 void scanDrl(Source &, Analysis &, const Limits &, StopToken);
 void summarize(Source &, Analysis &, const Limits &, StopToken);
 #ifdef DACOVIEWER_CODEC
+void inspectArchive(Source &, Analysis &, const Limits &, StopToken);
 void decodeDrl(Source &, Analysis &, const Limits &, StopToken);
 void decodeZlib(Source &, Analysis &, const Limits &, StopToken);
 void decodeGzip(Source &, Analysis &, const Limits &, StopToken);
@@ -77,6 +78,17 @@ void Analysis::fail(Status reason, std::string message, std::optional<Offset> bi
     errorBit = bit;
 }
 namespace {
+#ifdef DACOVIEWER_CODEC
+using Prefix = std::span<const Byte>;
+bool starts(Prefix data, std::string_view magic)
+{
+    return data.size() >= magic.size() && std::memcmp(data.data(), magic.data(), magic.size()) == 0;
+}
+bool manual(Prefix)
+{
+    return false;
+}
+#endif
 bool zlibHeader(std::span<const Byte> bytes)
 {
     if (bytes.size() < 2)
@@ -128,6 +140,18 @@ std::span<const Descriptor> formats()
         { Format::Gzip, "gzip", gzipHeader, nullptr },
         { Format::Deflate, "DEFLATE", [](std::span<const Byte>) { return false; }, nullptr },
 #endif
+#ifdef DACOVIEWER_CODEC
+        { Format::Zip, "ZIP / ZIP64",
+          [](Prefix p) {
+              return starts(p, "PK\003\004") || starts(p, "PK\005\006") || starts(p, "PK\006\006");
+          },
+          inspectArchive },
+        { Format::Tar, "TAR / pax",
+          [](Prefix p) { return p.size() >= 262 && starts(p.subspan(257), "ustar"); },
+          inspectArchive },
+        { Format::TarGzip, "TAR + gzip", manual, inspectArchive },
+        { Format::TarBzip, "TAR + bzip2", manual, inspectArchive },
+#endif
         { Format::Raw, "Raw", [](std::span<const Byte>) { return true; }, raw }
     };
     return descriptors;
@@ -163,13 +187,18 @@ Analysis analyze(Source &source, Format format, const Limits &limits, StopToken 
         result.fail(Status::Limit, "Unsupported size or work budget");
         return result;
     }
-    Byte prefix[64]{ };
-    auto data = std::span(prefix).first(size_t(std::min<Offset>(result.size, 64)));
+    Byte prefix[262]{ };
+    auto data = std::span(prefix).first(size_t(std::min<Offset>(result.size, sizeof prefix)));
     if (auto status = readExact(source, 0, data, stop); status != Status::Complete) {
         result.fail(status,
                     status == Status::Pending             ? "Awaiting input"
                             : status == Status::Cancelled ? "Cancelled"
                                                           : "Probe failed");
+        return result;
+    }
+    if (format != Format::Auto
+        && std::ranges::none_of(formats(), [format](auto &d) { return d.format == format; })) {
+        result.fail(Status::Unsupported, "Unknown format");
         return result;
     }
     for (auto &entry : formats()) {

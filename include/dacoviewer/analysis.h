@@ -8,7 +8,30 @@
 #include <string_view>
 
 namespace dacoviewer {
-enum class Format { Auto, Raw, Drl, Zlib, Deflate, Gzip };
+enum class Format {
+    Auto,
+    Raw,
+    Drl,
+    Zlib,
+    Deflate,
+    Gzip,
+    Zip,
+    Tar,
+    TarGzip,
+    TarBzip,
+    Qoi,
+    Png,
+    Gif,
+    Tiff,
+    Zstd,
+    Lzma,
+    RawLzma,
+    Lzma2,
+    Xz,
+    Brotli,
+    Flac,
+    SevenZip
+};
 enum class Status {
     Complete,
     Structure,
@@ -23,7 +46,7 @@ enum class Status {
     Internal
 };
 enum class Mapping { Unavailable, Enclosing, Exact };
-enum class Kind { Scope, Field, Packet, Integrity, Table, End };
+enum class Kind { Scope, Field, Packet, Integrity, Table, End, Unit };
 struct Histogram
 {
     std::array<Offset, 256> frequency{ };
@@ -71,6 +94,10 @@ struct Limits
     unsigned quota = 128;
     bool observe = true;
     Offset detailFrom = 0;
+    // One-based selection request. Zero lists archives without extracting.
+    unsigned unit = 0;
+    unsigned dictionary = 0, lc = 3, lp = 0, pb = 2;
+    Offset rawSize = UINT64_MAX;
 };
 
 struct Analysis
@@ -79,6 +106,10 @@ struct Analysis
     Format format = Format::Raw;
     Status status = Status::Structure;
     std::string diagnostic;
+    unsigned unit = 0;
+    std::string description;
+    unsigned width = 0, height = 0, thumbWidth = 0, thumbHeight = 0;
+    Bytes thumbnail;
     std::optional<Offset> errorBit;
     std::deque<Node> nodes;
     struct Restart

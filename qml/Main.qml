@@ -163,7 +163,7 @@ ApplicationWindow {
             ComboBox {
                 id: format
                 implicitWidth: 180
-                model: ["Detect format", "Raw bytes", "DRL1", "zlib", "Raw DEFLATE", "gzip"]
+                model: session.formatNames
                 onActivated: session.reopen(currentIndex)
             }
             Label {
@@ -340,6 +340,11 @@ ApplicationWindow {
                             session.chooseIndex(index(currentRow, 0));
                     }
                 }
+                Button {
+                    visible: session.canInspect
+                    text: "Inspect selection"
+                    onClicked: session.inspectUnit()
+                }
                 Label {
                     text: session.detail
                     textFormat: Text.PlainText
@@ -373,7 +378,7 @@ ApplicationWindow {
                     }
                     Button {
                         text: "Replay here"
-                        enabled: !!byteOffset.text && !session.busy
+                        enabled: session.canReplay && !!byteOffset.text && !session.busy
                         onClicked: session.replay(byteOffset.text)
                     }
                     CheckBox {
