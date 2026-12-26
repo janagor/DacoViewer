@@ -156,3 +156,44 @@ TEST_CASE("Solid 7z verifies the selected member without reporting exact file sp
     Memory corrupt(wire);
     CHECK(analyze(corrupt).status == Status::Integrity);
 }
+#include "file.h"
+#include <fstream>
+TEST_CASE("Expanded formats agree across file pages and memory after deterministic mutations")
+{
+    constexpr auto path = "expanded-mutation.bin";
+    for (auto &example : examples) {
+        auto original = vectorBytes(example.name);
+        for (unsigned mutation = 0; mutation < 5; ++mutation) {
+            auto wire = original;
+            if (mutation)
+                wire[wire.size() * (mutation - 1) / 4] ^= Byte(1u << mutation);
+            std::ofstream(path, std::ios::binary)
+                    .write(reinterpret_cast<const char *>(wire.data()),
+                           std::streamsize(wire.size()));
+            auto file = openFile(path, 1);
+            REQUIRE(file);
+            Limits l;
+            l.unit = example.unit;
+            l.dictionary = 4096;
+            l.output = 1u << 20;
+            Memory memory(wire);
+            auto first = analyze(memory, example.format, l);
+            l.page = 1;
+            l.quota = 3;
+            auto next = analyze(*file, example.format, l);
+            CAPTURE(example.name, mutation, first.diagnostic, next.diagnostic);
+            REQUIRE(first.status == next.status);
+            CHECK(first.preview == next.preview);
+            CHECK(first.verified == next.verified);
+            CHECK(next.verified <= next.delivered);
+            CHECK(next.stats.plain.count == next.delivered);
+            CHECK(next.thumbnail == first.thumbnail);
+            for (auto &n : next.nodes) {
+                CHECK(n.parent < n.id);
+                CHECK(n.bits.begin <= n.bits.end);
+                CHECK(n.bits.end <= 8 * wire.size());
+            }
+        }
+    }
+    std::filesystem::remove(path);
+}

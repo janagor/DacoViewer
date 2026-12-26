@@ -17,3 +17,6 @@ member = gzip.compress(b"AAAA", mtime=0)
 (root / "gzip").write_bytes(member)
 (root / "members").write_bytes(member + member)
 (root / "bad-member").write_bytes(member + member[:-1])
+for vector in (Path(__file__).parent.parent / "test" / "corpus").iterdir():
+    if vector.is_file() and vector.suffix != ".py":
+        (root / vector.name).write_bytes(vector.read_bytes())

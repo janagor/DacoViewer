@@ -78,7 +78,7 @@ window.Worker = class extends Worker {
         super(...args);
         window.viewerWorker ??= this;
         this.addEventListener("message", ({data}) => {
-            if (data.type === "ready") window.ready = data.version === 2 && data.codecs >= 9;
+            if (data.type === "ready") window.ready = data.version === 2 && data.codecs === 21;
             if (data.type === "error") errors.push("worker");
             if (data.type === "sessionError") sessionErrors.push(data.reason);
             if (data.type === "metrics") report.metrics = data;
@@ -103,9 +103,9 @@ window.Worker = class extends Worker {
 window.resetReport = () => {
     window.report = {started:performance.now(), parts:[], done:false};
 };
-window.openProbe = ([bytes, format, id]) => {
+window.openProbe = ([bytes, format, id, options]) => {
     window.resetReport();
-    probe.postMessage({type:"open", version:2, id, format, measure:true,
+    probe.postMessage({type:"open", version:2, id, format, options, measure:true,
                        file:new File([new Uint8Array(bytes)], "sample")});
 };
 """
@@ -129,13 +129,13 @@ def packet_spans(parts):
         assert pos == len(chunk)
 
 
-def pick(page, name="sample.drl"):
+def pick(page, name="sample.drl", data=None):
     page.evaluate("resetReport()")
     with page.expect_file_chooser(timeout=5000) as pending:
         page.mouse.move(150, 90)
         page.mouse.click(204, 30, delay=70)
     pending.value.set_files({"name": name, "mimeType": "application/octet-stream",
-                             "buffer": bytes.fromhex(corpus[0][0])})
+                             "buffer": data or bytes.fromhex(corpus[0][0])})
     page.wait_for_function("report.first !== undefined || sessionErrors.length || errors.length",
                            timeout=5000)
 
@@ -166,6 +166,31 @@ def check_selection(page, selected):
         if matches == [selected] * 6:
             return
     raise AssertionError(("Qt packet highlights", matches, selected))
+
+
+def await_preview(page, name):
+    # Check the rendered thumbnail itself, independent of the worker snapshot.
+    for _ in range(10):
+        png = b64encode(page.screenshot()).decode()
+        colors = page.evaluate("""async png => {
+            const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));
+            const bitmap = await createImageBitmap(new Blob([bytes], {type:"image/png"}));
+            const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+            ctx.drawImage(bitmap, 0, 0);
+            bitmap.close();
+            const p = ctx.getImageData(25, 150, 260, 110).data;
+            let red = 0, green = 0, wave = 0;
+            for (let i=0; i<p.length; i+=4) {
+                if (p[i]===255 && !p[i+1] && !p[i+2]) ++red;
+                if (!p[i] && p[i+1]===255 && !p[i+2]) ++green;
+                if (p[i]===105 && p[i+1]===215 && p[i+2]===189) ++wave;
+            }
+            return [red,green,wave];
+        }""", png)
+        if (colors[2] > 170 if name == "sample.flac" else min(colors[:2]) > 5000):
+            return
+        page.wait_for_timeout(100)
+    raise AssertionError((name, colors))
 
 
 def replay_bounds(page):
@@ -306,6 +331,48 @@ def run(engine, url):
         assert (fmt, status, delivered, verified) == (expected, 0, 4, 0 if raw else 4)
         assert (begin, end) in set(packet_spans(report["parts"]))
         assert [bytes(chunk) for kind, chunk in report["parts"] if kind == 3] == [b"AAAA"]
+    samples = [
+        ("wide.zip", 6, 2, b"ABCD"), ("sample.tar", 7, 1, b"ABCD"),
+        ("sample.qoi", 10, 0, bytes.fromhex("ff000000ff00")),
+        ("split.png", 11, 0, bytes.fromhex("ff000000ff00")),
+        ("sample.gif", 12, 2, bytes.fromhex("00ff00ff") * 2),
+        ("sample.tif", 13, 2, bytes.fromhex("00ff00") * 2),
+        ("sample.zst", 14, 0, b"ABCD"), ("sample.lzma", 15, 0, b"ABCD"),
+        ("raw1", 16, 0, b"ABCD"), ("raw2", 17, 0, b"ABCD"),
+        ("sample.xz", 18, 0, b"ABCD"), ("sample.br", 19, 0, b"ABCD"),
+        ("sample.flac", 20, 0, bytes.fromhex("00800000ff7f0100")),
+        ("sample.7z", 21, 2, b"ABCD"),
+    ]
+    for name, fmt, unit, expected in samples:
+        data = (Path(__file__).parent / "corpus" / name).read_bytes()
+        mode = fmt if fmt in (15, 16, 17, 19) else 0
+        if not mode:
+            pick(page, name, data)
+            assert result()[1:3] == (fmt, 1 if fmt in (6, 7, 21) else 0), name
+            page.wait_for_timeout(400)
+            if name == "wide.zip":
+                page.mouse.click(104, 210)
+                page.wait_for_timeout(300)
+                page.evaluate("resetReport()")
+                page.mouse.click(105, 626)
+                report, actual, status, count, verified = result()
+                assert (actual, status, count, verified) == (6, 0, 4, 4)
+                assert [bytes(buf) for k, buf in report["parts"] if k == 3] == [b"ABCD"]
+                assert list(packet_spans(report["parts"]))
+            if name in ("sample.qoi", "split.png", "sample.flac"):
+                await_preview(page, name)
+        for payload in (data[:5], data):
+            generation += 1
+            page.evaluate("openProbe", [list(payload), mode, str(generation),
+                                         [unit, 4096, 3, 0, 2, -1, -1]])
+            report, actual, status, count, verified = result()
+            if payload != data:
+                assert status != 0, name
+                continue
+            assert (actual, status, count) == (fmt, 0, len(expected)), (name, actual, status, count)
+            assert b"".join(bytes(buf) for k, buf in report["parts"] if k == 3) == expected, name
+            assert 0 < report["metrics"]["heap"] <= 128 << 20
+    print("Expanded corpus passed", len(samples))
     expansion = zlib.compress(bytes(33 << 20))
     page.evaluate("openProbe", [list(expansion), 0, "999"])
     page.wait_for_function("window.report?.delay >= 0", timeout=5000)
