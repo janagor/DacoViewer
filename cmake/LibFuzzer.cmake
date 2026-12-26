@@ -1,4 +1,4 @@
-function(DacoViewer_check_libfuzzer_support var_name)
+function(DACOVIEWER_check_libfuzzer_support var_name)
   set(LibFuzzerTestSource
       "
 #include <cstdint>

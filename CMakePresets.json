@@ -2,7 +2,7 @@
   "version": 3,
   "cmakeMinimumRequired": {
     "major": 3,
-    "minor": 21,
+    "minor": 29,
     "patch": 0
   },
   "configurePresets": [
@@ -33,8 +33,8 @@
         "strategy": "external"
       },
       "cacheVariables": {
-        "ENABLE_CPPCHECK_DEFAULT": "FALSE",
-        "ENABLE_CLANG_TIDY_DEFAULT": "FALSE"
+        "DACOVIEWER_ENABLE_CPPCHECK": "FALSE",
+        "DACOVIEWER_ENABLE_CLANG_TIDY": "FALSE"
       }
     },
     {

@@ -1,7 +1,7 @@
 include(CheckCXXCompilerFlag)
 
 macro(
-  DacoViewer_enable_hardening
+  DACOVIEWER_enable_hardening
   target
   global
   ubsan_minimal_runtime)

@@ -1,7 +1,7 @@
 #
 # This function will prevent in-source builds
 #
-function(DacoViewer_assure_out_of_source_builds)
+function(DACOVIEWER_assure_out_of_source_builds)
   # make sure the user doesn't play dirty with symlinks
   file(REAL_PATH "${CMAKE_SOURCE_DIR}" srcdir)
   file(REAL_PATH "${CMAKE_BINARY_DIR}" bindir)
@@ -16,4 +16,4 @@ function(DacoViewer_assure_out_of_source_builds)
   endif()
 endfunction()
 
-DacoViewer_assure_out_of_source_builds()
+DACOVIEWER_assure_out_of_source_builds()

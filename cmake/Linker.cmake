@@ -1,8 +1,8 @@
-macro(DacoViewer_configure_linker project_name)
-  set(DacoViewer_USER_LINKER_OPTION
+macro(DACOVIEWER_configure_linker project_name)
+  set(DACOVIEWER_USER_LINKER_OPTION
       "DEFAULT"
       CACHE STRING "Linker to be used")
-  set(DacoViewer_USER_LINKER_OPTION_VALUES
+  set(DACOVIEWER_USER_LINKER_OPTION_VALUES
       "DEFAULT"
       "SYSTEM"
       "LLD"
@@ -12,19 +12,19 @@ macro(DacoViewer_configure_linker project_name)
       "SOLD"
       "APPLE_CLASSIC"
       "MSVC")
-  set_property(CACHE DacoViewer_USER_LINKER_OPTION PROPERTY STRINGS ${DacoViewer_USER_LINKER_OPTION_VALUES})
+  set_property(CACHE DACOVIEWER_USER_LINKER_OPTION PROPERTY STRINGS ${DACOVIEWER_USER_LINKER_OPTION_VALUES})
   list(
     FIND
-    DacoViewer_USER_LINKER_OPTION_VALUES
-    ${DacoViewer_USER_LINKER_OPTION}
-    DacoViewer_USER_LINKER_OPTION_INDEX)
+    DACOVIEWER_USER_LINKER_OPTION_VALUES
+    ${DACOVIEWER_USER_LINKER_OPTION}
+    DACOVIEWER_USER_LINKER_OPTION_INDEX)
 
-  if(${DacoViewer_USER_LINKER_OPTION_INDEX} EQUAL -1)
+  if(${DACOVIEWER_USER_LINKER_OPTION_INDEX} EQUAL -1)
     message(
       STATUS
-        "Using custom linker: '${DacoViewer_USER_LINKER_OPTION}', explicitly supported entries are ${DacoViewer_USER_LINKER_OPTION_VALUES}"
+        "Using custom linker: '${DACOVIEWER_USER_LINKER_OPTION}', explicitly supported entries are ${DACOVIEWER_USER_LINKER_OPTION_VALUES}"
     )
   endif()
 
-  set_target_properties(${project_name} PROPERTIES LINKER_TYPE "${DacoViewer_USER_LINKER_OPTION}")
+  set_target_properties(${project_name} PROPERTIES LINKER_TYPE "${DACOVIEWER_USER_LINKER_OPTION}")
 endmacro()

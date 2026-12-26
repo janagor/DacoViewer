@@ -1,23 +1,7 @@
-function(vkgsplat_enable_formatting)
-  if(NOT PROJECT_IS_TOP_LEVEL)
-    return()
-  endif()
-
-  set(CMAKE_FORMAT_EXTRA_ARGS
-      "-c ${CMAKE_SOURCE_DIR}/.cmake-format.yaml"
-      CACHE STRING "Extra arguments passed to cmake-format" FORCE)
-  set(CMAKE_FORMAT_EXCLUDE
-      "cmake/CPM\\.cmake"
-      CACHE STRING "Regex of cmake files excluded from cmake-format" FORCE)
-
-  cpmaddpackage(
-    NAME
-    Format.cmake
-    VERSION
-    1.8.2
-    GITHUB_REPOSITORY
-    TheLartians/Format.cmake
-    OPTIONS
-    "FORMAT_SKIP_CMAKE NO"
-    "FORMAT_SKIP_CLANG NO")
+function(dacoviewer_enable_formatting)
+  find_program(CLANG_FORMAT clang-format REQUIRED)
+  file(GLOB_RECURSE sources CONFIGURE_DEPENDS
+       "include/*.h" "src/*.cpp" "src/*.h" "test/*.cpp" "fuzz_test/*.cpp" "benchmarks/*.cpp")
+  add_custom_target(format COMMAND "${CLANG_FORMAT}" -i ${sources} VERBATIM)
+  add_custom_target(check-format COMMAND "${CLANG_FORMAT}" --dry-run -Werror ${sources} VERBATIM)
 endfunction()

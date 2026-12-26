@@ -1,2 +1,2 @@
 CompileFlags:
-  CompilationDatabase: "out/build/unixlike-clang-release/"
+  CompilationDatabase: "out/build/unixlike-clang-debug/"

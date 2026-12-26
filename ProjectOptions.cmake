@@ -4,7 +4,7 @@ include(CheckCXXCompilerFlag)
 
 include(CheckCXXSourceCompiles)
 
-macro(DacoViewer_supports_sanitizers)
+macro(DACOVIEWER_supports_sanitizers)
   # Emscripten doesn't support sanitizers
   if(EMSCRIPTEN)
     set(SUPPORTS_UBSAN OFF)
@@ -55,69 +55,69 @@ macro(DacoViewer_supports_sanitizers)
   endif()
 endmacro()
 
-macro(DacoViewer_setup_options)
-  option(DacoViewer_ENABLE_HARDENING "Enable hardening" ON)
-  option(DacoViewer_ENABLE_COVERAGE "Enable coverage reporting" OFF)
+macro(DACOVIEWER_setup_options)
+  option(DACOVIEWER_ENABLE_HARDENING "Enable hardening" ON)
+  option(DACOVIEWER_ENABLE_COVERAGE "Enable coverage reporting" OFF)
   cmake_dependent_option(
-    DacoViewer_ENABLE_GLOBAL_HARDENING
+    DACOVIEWER_ENABLE_GLOBAL_HARDENING
     "Attempt to push hardening options to built dependencies"
     ON
-    DacoViewer_ENABLE_HARDENING
+    DACOVIEWER_ENABLE_HARDENING
     OFF)
 
-  DacoViewer_supports_sanitizers()
+  DACOVIEWER_supports_sanitizers()
 
-  option(DacoViewer_ENABLE_IPO "Enable IPO/LTO" OFF)
-  option(DacoViewer_WARNINGS_AS_ERRORS "Treat Warnings As Errors" OFF)
-  option(DacoViewer_ENABLE_SANITIZER_ADDRESS "Enable address sanitizer" OFF)
-  option(DacoViewer_ENABLE_SANITIZER_LEAK "Enable leak sanitizer" OFF)
-  option(DacoViewer_ENABLE_SANITIZER_UNDEFINED "Enable undefined sanitizer" OFF)
-  option(DacoViewer_ENABLE_SANITIZER_THREAD "Enable thread sanitizer" OFF)
-  option(DacoViewer_ENABLE_SANITIZER_MEMORY "Enable memory sanitizer" OFF)
-  option(DacoViewer_ENABLE_UNITY_BUILD "Enable unity builds" OFF)
-  option(DacoViewer_ENABLE_CLANG_TIDY "Enable clang-tidy" OFF)
-  option(DacoViewer_ENABLE_CPPCHECK "Enable cpp-check analysis" OFF)
-  option(DacoViewer_ENABLE_PCH "Enable precompiled headers" OFF)
-  option(DacoViewer_ENABLE_CACHE "Enable ccache" OFF)
+  option(DACOVIEWER_ENABLE_IPO "Enable IPO/LTO" OFF)
+  option(DACOVIEWER_WARNINGS_AS_ERRORS "Treat Warnings As Errors" OFF)
+  option(DACOVIEWER_ENABLE_SANITIZER_ADDRESS "Enable address sanitizer" OFF)
+  option(DACOVIEWER_ENABLE_SANITIZER_LEAK "Enable leak sanitizer" OFF)
+  option(DACOVIEWER_ENABLE_SANITIZER_UNDEFINED "Enable undefined sanitizer" OFF)
+  option(DACOVIEWER_ENABLE_SANITIZER_THREAD "Enable thread sanitizer" OFF)
+  option(DACOVIEWER_ENABLE_SANITIZER_MEMORY "Enable memory sanitizer" OFF)
+  option(DACOVIEWER_ENABLE_UNITY_BUILD "Enable unity builds" OFF)
+  option(DACOVIEWER_ENABLE_CLANG_TIDY "Enable clang-tidy" OFF)
+  option(DACOVIEWER_ENABLE_CPPCHECK "Enable cpp-check analysis" OFF)
+  option(DACOVIEWER_ENABLE_PCH "Enable precompiled headers" OFF)
+  option(DACOVIEWER_ENABLE_CACHE "Enable ccache" OFF)
 
 endmacro()
 
-macro(DacoViewer_global_options)
-  if(DacoViewer_ENABLE_IPO)
+macro(DACOVIEWER_global_options)
+  if(DACOVIEWER_ENABLE_IPO)
     include(cmake/InterproceduralOptimization.cmake)
-    DacoViewer_enable_ipo()
+    DACOVIEWER_enable_ipo()
   endif()
 
-  DacoViewer_supports_sanitizers()
+  DACOVIEWER_supports_sanitizers()
 
-  if(DacoViewer_ENABLE_HARDENING AND DacoViewer_ENABLE_GLOBAL_HARDENING)
+  if(DACOVIEWER_ENABLE_HARDENING AND DACOVIEWER_ENABLE_GLOBAL_HARDENING)
     include(cmake/Hardening.cmake)
     if(NOT SUPPORTS_UBSAN
-       OR DacoViewer_ENABLE_SANITIZER_UNDEFINED
-       OR DacoViewer_ENABLE_SANITIZER_ADDRESS
-       OR DacoViewer_ENABLE_SANITIZER_THREAD
-       OR DacoViewer_ENABLE_SANITIZER_LEAK)
+       OR DACOVIEWER_ENABLE_SANITIZER_UNDEFINED
+       OR DACOVIEWER_ENABLE_SANITIZER_ADDRESS
+       OR DACOVIEWER_ENABLE_SANITIZER_THREAD
+       OR DACOVIEWER_ENABLE_SANITIZER_LEAK)
       set(ENABLE_UBSAN_MINIMAL_RUNTIME FALSE)
     else()
       set(ENABLE_UBSAN_MINIMAL_RUNTIME TRUE)
     endif()
-    message("${DacoViewer_ENABLE_HARDENING} ${ENABLE_UBSAN_MINIMAL_RUNTIME} ${DacoViewer_ENABLE_SANITIZER_UNDEFINED}")
-    DacoViewer_enable_hardening(DacoViewer_options ON ${ENABLE_UBSAN_MINIMAL_RUNTIME})
+    message("${DACOVIEWER_ENABLE_HARDENING} ${ENABLE_UBSAN_MINIMAL_RUNTIME} ${DACOVIEWER_ENABLE_SANITIZER_UNDEFINED}")
+    DACOVIEWER_enable_hardening(DACOVIEWER_options ON ${ENABLE_UBSAN_MINIMAL_RUNTIME})
   endif()
 endmacro()
 
-macro(DacoViewer_local_options)
+macro(DACOVIEWER_local_options)
   if(PROJECT_IS_TOP_LEVEL)
     include(cmake/StandardProjectSettings.cmake)
   endif()
 
-  add_library(DacoViewer_warnings INTERFACE)
-  add_library(DacoViewer_options INTERFACE)
+  add_library(DACOVIEWER_warnings INTERFACE)
+  add_library(DACOVIEWER_options INTERFACE)
 
   include(cmake/CompilerWarnings.cmake)
-  DacoViewer_set_project_warnings(
-    DacoViewer_warnings
-    ${DacoViewer_WARNINGS_AS_ERRORS}
+  DACOVIEWER_set_project_warnings(
+    DACOVIEWER_warnings
+    ${DACOVIEWER_WARNINGS_AS_ERRORS}
     ""
     ""
     ""
@@ -128,66 +128,66 @@ macro(DacoViewer_local_options)
 
   if(NOT EMSCRIPTEN)
     include(cmake/Sanitizers.cmake)
-    DacoViewer_enable_sanitizers(
-      DacoViewer_options
-      ${DacoViewer_ENABLE_SANITIZER_ADDRESS}
-      ${DacoViewer_ENABLE_SANITIZER_LEAK}
-      ${DacoViewer_ENABLE_SANITIZER_UNDEFINED}
-      ${DacoViewer_ENABLE_SANITIZER_THREAD}
-      ${DacoViewer_ENABLE_SANITIZER_MEMORY})
+    DACOVIEWER_enable_sanitizers(
+      DACOVIEWER_options
+      ${DACOVIEWER_ENABLE_SANITIZER_ADDRESS}
+      ${DACOVIEWER_ENABLE_SANITIZER_LEAK}
+      ${DACOVIEWER_ENABLE_SANITIZER_UNDEFINED}
+      ${DACOVIEWER_ENABLE_SANITIZER_THREAD}
+      ${DACOVIEWER_ENABLE_SANITIZER_MEMORY})
   endif()
 
-  set_target_properties(DacoViewer_options PROPERTIES UNITY_BUILD ${DacoViewer_ENABLE_UNITY_BUILD})
+  set_target_properties(DACOVIEWER_options PROPERTIES UNITY_BUILD ${DACOVIEWER_ENABLE_UNITY_BUILD})
 
-  if(DacoViewer_ENABLE_PCH)
+  if(DACOVIEWER_ENABLE_PCH)
     target_precompile_headers(
-      DacoViewer_options
+      DACOVIEWER_options
       INTERFACE
       <vector>
       <string>
       <utility>)
   endif()
 
-  if(DacoViewer_ENABLE_CACHE)
+  if(DACOVIEWER_ENABLE_CACHE)
     include(cmake/Cache.cmake)
-    DacoViewer_enable_cache()
+    DACOVIEWER_enable_cache()
   endif()
 
   include(cmake/StaticAnalyzers.cmake)
-  if(DacoViewer_ENABLE_CLANG_TIDY)
-    DacoViewer_enable_clang_tidy(DacoViewer_options ${DacoViewer_WARNINGS_AS_ERRORS})
+  if(DACOVIEWER_ENABLE_CLANG_TIDY)
+    DACOVIEWER_enable_clang_tidy(DACOVIEWER_options ${DACOVIEWER_WARNINGS_AS_ERRORS})
   endif()
 
-  if(DacoViewer_ENABLE_CPPCHECK)
-    DacoViewer_enable_cppcheck(${DacoViewer_WARNINGS_AS_ERRORS} "" # override cppcheck options
+  if(DACOVIEWER_ENABLE_CPPCHECK)
+    DACOVIEWER_enable_cppcheck(${DACOVIEWER_WARNINGS_AS_ERRORS} "" # override cppcheck options
     )
   endif()
 
-  if(DacoViewer_ENABLE_COVERAGE)
+  if(DACOVIEWER_ENABLE_COVERAGE)
     include(cmake/Tests.cmake)
-    DacoViewer_enable_coverage(DacoViewer_options)
+    DACOVIEWER_enable_coverage(DACOVIEWER_options)
   endif()
 
-  if(DacoViewer_WARNINGS_AS_ERRORS)
+  if(DACOVIEWER_WARNINGS_AS_ERRORS)
     check_cxx_compiler_flag("-Wl,--fatal-warnings" LINKER_FATAL_WARNINGS)
     if(LINKER_FATAL_WARNINGS)
       # This is not working consistently, so disabling for now
-      # target_link_options(DacoViewer_options INTERFACE -Wl,--fatal-warnings)
+      # target_link_options(DACOVIEWER_options INTERFACE -Wl,--fatal-warnings)
     endif()
   endif()
 
-  if(DacoViewer_ENABLE_HARDENING AND NOT DacoViewer_ENABLE_GLOBAL_HARDENING)
+  if(DACOVIEWER_ENABLE_HARDENING AND NOT DACOVIEWER_ENABLE_GLOBAL_HARDENING)
     include(cmake/Hardening.cmake)
     if(NOT SUPPORTS_UBSAN
-       OR DacoViewer_ENABLE_SANITIZER_UNDEFINED
-       OR DacoViewer_ENABLE_SANITIZER_ADDRESS
-       OR DacoViewer_ENABLE_SANITIZER_THREAD
-       OR DacoViewer_ENABLE_SANITIZER_LEAK)
+       OR DACOVIEWER_ENABLE_SANITIZER_UNDEFINED
+       OR DACOVIEWER_ENABLE_SANITIZER_ADDRESS
+       OR DACOVIEWER_ENABLE_SANITIZER_THREAD
+       OR DACOVIEWER_ENABLE_SANITIZER_LEAK)
       set(ENABLE_UBSAN_MINIMAL_RUNTIME FALSE)
     else()
       set(ENABLE_UBSAN_MINIMAL_RUNTIME TRUE)
     endif()
-    DacoViewer_enable_hardening(DacoViewer_options OFF ${ENABLE_UBSAN_MINIMAL_RUNTIME})
+    DACOVIEWER_enable_hardening(DACOVIEWER_options OFF ${ENABLE_UBSAN_MINIMAL_RUNTIME})
   endif()
 
 endmacro()

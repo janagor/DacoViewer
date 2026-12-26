@@ -22,7 +22,7 @@ endfunction()
 
 include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/Sanitizers.cmake")
 
-DacoViewer_enable_sanitizers(
+DACOVIEWER_enable_sanitizers(
   test_target
   OFF # ENABLE_SANITIZER_ADDRESS
   ON # ENABLE_SANITIZER_LEAK
