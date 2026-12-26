@@ -231,3 +231,30 @@ TEST_CASE("Raw LZMA checks the declared length")
     limits.lc = 9;
     CHECK(analyze(stream, Format::RawLzma, limits).status == Status::Invalid);
 }
+TEST_CASE("Nested and direct packets account for disjoint physical bits")
+{
+    for (auto name : { "wide.zip", "split.png", "sample.qoi" }) {
+        Memory source(vectorBytes(name));
+        Limits limits;
+        limits.unit = 2;
+        auto a = analyze(source, Format::Auto, limits);
+        REQUIRE(a.status == Status::Complete);
+        auto &stats = a.stats;
+        REQUIRE(stats.packet > 0);
+        CHECK(stats.packet + stats.framing + stats.unknown == source.size() * 8);
+        if (a.format == Format::Qoi) {
+            CHECK(stats.packet == 8 * 8);
+            continue;
+        }
+        CHECK(stats.framing > 0);
+        CHECK(std::ranges::any_of(
+                a.nodes, [](auto &n) { return n.kind == Kind::Packet && n.block && n.sequence; }));
+        if (a.format == Format::Png) {
+            CHECK(stats.framing + stats.packet <= 8 * 15);
+            for (auto &node : a.nodes)
+                if (node.sequence) {
+                    CHECK((node.bits.end <= 42 * 8 || node.bits.begin >= 54 * 8));
+                }
+        }
+    }
+}

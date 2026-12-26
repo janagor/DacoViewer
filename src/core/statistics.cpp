@@ -46,7 +46,11 @@ void summarize(Source &source, Analysis &a, const Limits &limits, StopToken stop
     if (a.format != Format::Drl) {
         Offset last = 0;
         for (const auto &n : a.nodes) {
-            if (!n.sequence || !n.bits.length()
+            // Sequence numbers identify proven DEFLATE events (including
+            // fragments). QOI packet spans follow directly from the opcode.
+            // Exclude synthetic fields and overlapping structural scopes.
+            const bool opcode = a.format == Format::Qoi && n.kind == Kind::Packet;
+            if ((!opcode && !n.sequence) || !n.bits.length()
                 || (n.kind != Kind::Field && n.kind != Kind::Packet && n.kind != Kind::Integrity))
                 continue;
             auto start = std::max(last, n.bits.begin), end = std::min(total * 8, n.bits.end);

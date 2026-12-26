@@ -128,6 +128,9 @@ void Inspection::nested(Format format, const std::vector<Range> &segments, Offse
                     { wire, wire + next - at },
                     event.value };
             n.order = event.order;
+            n.sequence = event.sequence;
+            n.block = event.block;
+            n.member = event.member;
             if (whole && sameOutput) {
                 n.mapping = event.mapping;
                 n.output = event.output;
