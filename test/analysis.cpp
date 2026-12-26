@@ -278,3 +278,17 @@ TEST_CASE("trace suppression preserves decoded semantics")
     }
 }
 #endif
+TEST_CASE("zlib hints and manual override")
+{
+    Memory source(bytes({ 0x78, 0x20 }));
+    auto result = analyze(source);
+    CHECK(result.format == Format::Zlib);
+    CHECK(result.status == Status::Unsupported);
+    CHECK(analyze(source, Format::Raw).format == Format::Raw);
+    Memory bad(bytes({ 0x78, 0x9d }));
+    CHECK(analyze(bad).format == Format::Raw);
+    CHECK(analyze(bad, Format::Zlib).status == Status::Invalid);
+    Memory shortHeader(bytes({ 0x78 }));
+    CHECK(analyze(shortHeader).format == Format::Raw);
+    CHECK(analyze(shortHeader, Format::Deflate).format == Format::Deflate);
+}

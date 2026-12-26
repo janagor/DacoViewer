@@ -59,6 +59,29 @@ void Analysis::fail(Status reason, std::string message, std::optional<Offset> bi
     errorBit = bit;
 }
 namespace {
+bool zlibHeader(std::span<const Byte> bytes)
+{
+    if (bytes.size() < 2)
+        return false;
+    auto cmf = std::to_integer<unsigned>(bytes[0]), flags = std::to_integer<unsigned>(bytes[1]);
+    return (cmf & 15) == 8 && cmf < 128 && (cmf * 256 + flags) % 31 == 0;
+}
+void inspectZlib(Source &source, Analysis &a, const Limits &limits, std::stop_token)
+{
+    Byte header[2]{ };
+    if (source.size() < 2)
+        return a.fail(Status::Truncated, "Incomplete zlib header");
+    if (source.read(0, header).status != ReadStatus::Ready)
+        return a.fail(Status::Io, "Header read failed");
+    auto cmf = std::to_integer<unsigned>(header[0]), flags = std::to_integer<unsigned>(header[1]);
+    a.add({ 0, 0, Kind::Field, "CMF", { 0, 8 }, cmf }, limits);
+    a.add({ 0, 0, Kind::Field, "FLG", { 8, 16 }, flags }, limits);
+    a.add({ 0, 0, Kind::Field, "FDICT", { 13, 14 }, (flags >> 5) & 1, { }, Order::Lsb }, limits);
+    if (!zlibHeader(header))
+        return a.fail(Status::Invalid, "Invalid zlib header", 0);
+    if (flags & 32)
+        return a.fail(Status::Unsupported, "Preset dictionary required", 13);
+}
 bool drl(std::span<const Byte> bytes)
 {
     return bytes.size() >= 4 && std::memcmp(bytes.data(), "DRL1", 4) == 0;
@@ -72,6 +95,8 @@ std::span<const Descriptor> formats()
 {
     static constexpr Descriptor descriptors[] = {
         { Format::Drl, "DRL1", drl, inspectDrl },
+        { Format::Zlib, "zlib", zlibHeader, inspectZlib },
+        { Format::Deflate, "DEFLATE", [](std::span<const Byte>) { return false; }, nullptr },
         { Format::Raw, "Raw", [](std::span<const Byte>) { return true; }, raw }
     };
     return descriptors;

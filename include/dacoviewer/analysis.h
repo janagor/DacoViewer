@@ -7,7 +7,7 @@
 #include <string_view>
 
 namespace dacoviewer {
-enum class Format { Auto, Raw, Drl };
+enum class Format { Auto, Raw, Drl, Zlib, Deflate };
 enum class Status {
     Complete,
     Structure,
