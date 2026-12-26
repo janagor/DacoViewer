@@ -52,9 +52,9 @@ EM_JS(void,chooseLocal,(),{
  document.body.appendChild(picker);
  picker.oncancel=()=>picker.remove();
  picker.onchange=()=>{
-    picker.remove();
-    if(!picker.files.length)return;
     const file=picker.files[0];
+    picker.remove();
+    if(!file)return;
     if(!Number.isSafeInteger(file.size)){bridge.state=-1;return;}
     bridge.file=file;
     bridge.pending=true;

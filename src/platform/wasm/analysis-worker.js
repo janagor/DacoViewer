@@ -35,12 +35,16 @@ async function drain(module) {
             pending = null;
             module.cancelled = false;
             module.file = job.file;
+            module.copied = 0;
             nextPacket = -1;
             page(module.file,job.id,0);
             const status = await module.ccall("openLocal", "number", ["number","number","number"],
                 [job.file.size, job.format, job.detail || 0], {async:true});
             if (generation !== job.id || module.cancelled) continue;
             if (status < 0) throw new Error("Worker rejected input");
+            if (job.measure)
+                postMessage({type:"metrics", version:protocol, id:job.id, heap:module.HEAPU8.byteLength,
+                             stack:module._sampledStack(), copied:module.copied});
             nextPacket = 0;
             advance(module,job.id);
         }
@@ -64,6 +68,7 @@ onmessage = async ({ data }) => {
         generation="";
         pending=null;
         module.cancelled=true;
+        reply({type:"cancelled"});
         if(!running){
             module.file=null;
             module._closeLocal();

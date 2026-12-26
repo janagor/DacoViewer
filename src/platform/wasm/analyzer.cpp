@@ -1,6 +1,7 @@
 #include "protocol.h"
 #include <dacoviewer/analysis.h>
 #include <emscripten.h>
+#include <emscripten/stack.h>
 #include <algorithm>
 #include <memory>
 
@@ -14,6 +15,7 @@ EM_JS(int,readSlice,(double at,unsigned count, Byte *target),{
     const bytes=new Uint8Array(new FileReaderSync().readAsArrayBuffer(file.slice(at,at+count)));
     if(bytes.length!==count)return 0;
     HEAPU8.set(bytes,target);
+    Module.copied += count;
     return 1;
  }catch(error){return 0;}
 });
@@ -33,8 +35,11 @@ private:
 // clang-format on
 Offset detail = 0;
 double nextYield = 0;
+unsigned stackSample = 0;
 bool cancelled()
 {
+    stackSample = std::max(stackSample,
+                           unsigned(emscripten_stack_get_base() - emscripten_stack_get_current()));
     if (emscripten_get_now() >= nextYield) {
         emscripten_sleep(0);
         nextYield = emscripten_get_now() + 12;
@@ -46,10 +51,15 @@ std::unique_ptr<Analysis> current;
 std::unique_ptr<Source> input;
 } // namespace
 extern "C" {
+EMSCRIPTEN_KEEPALIVE unsigned sampledStack()
+{
+    return stackSample;
+}
 EMSCRIPTEN_KEEPALIVE int inspect(unsigned format)
 {
     if (!input || format > unsigned(Format::Gzip))
         return -1;
+    stackSample = 0;
     Limits limits;
     limits.detailFrom = detail;
     limits.input = 16 << 20;

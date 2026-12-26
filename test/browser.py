@@ -1,0 +1,178 @@
+"""Serve a local build and verify picker-to-worker snapshots with network access blocked."""
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import struct
+import sys
+import threading
+import time
+import zlib
+
+from playwright.sync_api import sync_playwright
+
+
+class QuietHandler(SimpleHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+
+# Public known answers from snapshot.cpp. Force raw DEFLATE at the protocol
+# boundary because the stream lacks a signature. Other inputs use detection.
+corpus = [
+    ("44524c3100000000010400000002000000f1080d9b8141ff000000000000000000000000", 2, 168, 184),
+    ("72040c0800", 4, 21, 33),
+    ("789c72040c0800028e0105", 3, 37, 49),
+    ("1f8b08000000000002ff72040c0800f1080d9b04000000", 5, 101, 113),
+]
+
+monitor = """
+window.ready = false;
+window.errors = [];
+window.Worker = class extends Worker {
+    constructor(...args) {
+        super(...args);
+        this.addEventListener("message", ({data}) => {
+            if (data.type === "ready") window.ready = data.version === 1 && data.codecs === 4;
+            if (data.type === "error") errors.push("worker");
+            if (data.type === "metrics") report.metrics = data;
+            if (data.type === "cancelled") report.delay = performance.now() - report.cancel;
+            if (data.type !== "batch") return;
+            if (data.kind === 5 && data.id === "999") {
+                report.cancel = performance.now();
+                this.postMessage({type:"cancel", version:1, id:data.id});
+            }
+            if (data.bytes.length > 65536) errors.push("oversize");
+            if (data.kind === 5 && !report.first) report.first = performance.now() - report.started;
+            if (data.kind === 4) report.done = true;
+            if (data.kind < 4) {
+                if (data.kind !== 3 || data.bytes.length < 65536)
+                    report.parts.push([data.kind, Array.from(data.bytes)]);
+                if (this === window.probe)
+                    this.postMessage({type:"credit", version:1, id:data.id});
+            }
+        });
+    }
+};
+window.resetReport = () => {
+    window.report = {started:performance.now(), parts:[], done:false};
+};
+window.openProbe = ([bytes, format, id]) => {
+    window.resetReport();
+    probe.postMessage({type:"open", version:1, id, format, measure:true,
+                       file:new File([new Uint8Array(bytes)], "sample")});
+};
+"""
+
+
+def packet_spans(parts):
+    for kind, data in parts:
+        if kind != 2:
+            continue
+        chunk = bytes(data)
+        pos = 0
+        while pos < len(chunk):
+            start, end = struct.unpack_from("<QQ", chunk, pos + 20)
+            mapping, = struct.unpack_from("<I", chunk, pos + 64)
+            if mapping == 2:
+                yield start, end
+            pos += 141
+            for _ in range(3):
+                size, = struct.unpack_from("<I", chunk, pos)
+                pos += 4 + size
+        assert pos == len(chunk)
+
+
+def run(engine, url):
+    browser = engine.launch()
+    page = browser.new_page(viewport={"width": 1400, "height": 920})
+    page.add_init_script(monitor)
+    categories = []
+    failures = []
+    page.on("pageerror", lambda _: failures.append("page"))
+    start = time.monotonic()
+    page.goto(url)
+    page.wait_for_function("window.ready")
+    startup = (time.monotonic() - start) * 1000
+    page.wait_for_timeout(500)
+
+    # Keep one worker for all automated cases, including recovery. The UI
+    # drives a separate worker through the actual picker and Qt event loop.
+    page.evaluate("window.ready = false; window.probe = new Worker('analysis-worker.js'); true")
+    page.wait_for_function("window.ready")
+
+    def deny(route):
+        categories.append(route.request.resource_type)
+        route.abort()
+
+    page.context.route("**/*", deny)
+    page.context.set_offline(True)
+
+    def result():
+        page.wait_for_function("window.report?.done", timeout=15000)
+        report = page.evaluate("window.report")
+        header = bytes(report["parts"][0][1])
+        fmt, status = struct.unpack_from("<II", header, 8)
+        delivered, verified = struct.unpack_from("<QQ", header, 80)
+        return report, fmt, status, delivered, verified
+
+    page.evaluate("resetReport()")
+    with page.expect_file_chooser(timeout=5000) as pending:
+        page.mouse.click(204, 30)
+    pending.value.set_files({"name": "sample.drl", "mimeType": "application/octet-stream",
+                             "buffer": bytes.fromhex(corpus[0][0])})
+    assert result()[1:] == (2, 0, 4, 4)
+    page.mouse.click(503, 653)
+    page.keyboard.press("Tab")
+    page.set_viewport_size({"width": 1200, "height": 800})
+    generation = 0
+
+    def inspect(data, raw=False):
+        nonlocal generation
+        generation += 1
+        page.evaluate("openProbe", [list(data), 4 if raw else 0, str(generation)])
+        return result()
+
+    for wire, expected, begin, end in corpus:
+        data = bytes.fromhex(wire)
+        raw = expected == 4
+        assert inspect(data[:-1], raw)[2] != 0
+        if not raw:
+            bad = bytearray(data)
+            bad[{2: 17, 3: -1, 5: -8}[expected]] ^= 1
+            assert inspect(bytes(bad))[2] != 0
+        report, fmt, status, delivered, verified = inspect(data, raw)
+        assert (fmt, status, delivered, verified) == (expected, 0, 4, 0 if raw else 4)
+        assert (begin, end) in set(packet_spans(report["parts"]))
+        assert [bytes(chunk) for kind, chunk in report["parts"] if kind == 3] == [b"AAAA"]
+    expansion = zlib.compress(bytes(33 << 20))
+    page.evaluate("openProbe", [list(expansion), 0, "999"])
+    page.wait_for_function("window.report?.delay >= 0", timeout=5000)
+    delay = page.evaluate("report.delay")
+    assert inspect(bytes.fromhex(corpus[0][0]))[4] == 4
+    limited, _, status, _, _ = inspect(expansion)
+    assert status == 7
+    metrics = limited["metrics"]
+    assert 0 < metrics["heap"] <= 128 << 20 and 0 < metrics["stack"] < 1 << 20
+    assert metrics["copied"] > 0
+    heaps = []
+    for _ in range(10):
+        report, _, _, _, count = inspect(bytes.fromhex(corpus[0][0]))
+        assert count == 4
+        heaps.append(report["metrics"]["heap"])
+    assert len(set(heaps)) == 1
+    print("Expansion heap", metrics["heap"], "sampled stack", metrics["stack"],
+          "input copies", metrics["copied"], "reopens", heaps[-1], "cancel ms", round(delay, 2))
+    assert not categories and not failures and not page.evaluate("errors"), (categories, failures)
+    print(engine.name, browser.version, "startup ms", round(startup), "first page ms",
+          round(report["first"], 2), "post-start requests", len(categories))
+    browser.close()
+
+
+if __name__ == "__main__":
+    directory = Path(sys.argv[1] if len(sys.argv) > 1 else "out/build/wasm").resolve()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=directory))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    with sync_playwright() as playwright:
+        for engine in (playwright.firefox, playwright.chromium):
+            run(engine, f"http://127.0.0.1:{server.server_port}/dacoviewer.html")
+    server.shutdown()
