@@ -63,7 +63,10 @@ different wire bits in each wrapper. Run `ctest -R corpus.v1` from the codec
 build tree. Run `dacoviewer --test-viewer` in a GUI test build for a real
 worker and file exercise. No Windows, macOS or manual visible-window
 qualification is claimed.
-The expanded nine-site manifest killed all nine mutants in a separate clean run.
+The expanded ten-site manifest killed all ten mutants in a separate clean run,
+including an early return that discarded a failed step’s delivered bytes.
+Deterministic one-bit mutations compare file and memory sources for each
+of DRL1, raw DEFLATE, zlib and gzip.
 
 ## Browser qualification
 
@@ -71,19 +74,22 @@ With Qt 6.11.0 single-thread, Emscripten 4.0.7 and Python Playwright
 1.66.1 on Linux, `python3 test/browser.py` exercised a real Qt picker and
 a separate instance of the same worker for the four-format corpus, packet
 bit ranges, truncation, applicable checksum failures, expansion limits,
-cancellation and subsequent successful opens. Both engines reported zero
+cancellation and subsequent successful opens. Screenshots verify the six
+linked byte highlights on selection and playback. A separate fault-injection
+page exercises initial, decoder and subsequent page read errors, unsafe file
+sizes, stale callbacks and worker startup failure. Both engines reported zero
 requests after startup with the browser context offline.
 
 | Browser | Launcher to worker ready | First DRL1 page | Cancel acknowledgement |
 | --- | ---: | ---: | ---: |
-| Chromium 161.0.8219.4 | 528 ms | 0.5 ms | 12.2 ms |
-| Firefox 162.0.1 | 621 ms | Below timer resolution | 12 ms |
+| Chromium 161.0.8219.4 | 491 ms | 0.9 ms | 12.1 ms |
+| Firefox 162.0.1 | 685 ms | Below timer resolution | 11 ms |
 
 These are single observations on loopback. Page timing starts at worker
 submission. A zlib stream expanding to 33 MiB hit the output limit. For
 both engines the worker's linear memory reached 20,185,088 bytes and held
 that size across ten subsequent opens. Stack use sampled at stop checks
-reached 5,536 bytes, with 67,372 bytes copied from JavaScript into the input
+reached 5,520 bytes, with 67,372 bytes copied from JavaScript into the input
 buffers during the expansion case. Stack samples can miss transient peaks.
 These counters exclude Qt's separate module and browser-owned memory.
 The worker has a 128 MiB linear memory ceiling, a 1 MiB stack and a 256 KiB
@@ -92,9 +98,9 @@ decoder's recoverable budget errors.
 
 ## Linux regression overview
 
-The final Linux checks included 19 core tests per preset, 33 GUI and codec
-tests per configuration and 35 ASan/UBSan tests with the five short fuzz
-campaigns. TSan also passed the interrupted multi-batch transfer check.
+The final Linux checks included 21 core tests per preset, 38 GUI and codec
+tests per configuration and 40 ASan/UBSan tests with the five short fuzz
+campaigns. TSan also passed the FIFO recovery and interrupted transfer checks.
 Native UI smoke tests used the offscreen software renderer. The native
 latency estimates measure the worker as described in the
 [benchmark report](../benchmarks/README.md).
