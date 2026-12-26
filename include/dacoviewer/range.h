@@ -9,8 +9,8 @@ using Offset = std::uint64_t;
 constexpr std::optional<Offset> bitCount(Offset bytes)
 {
     if (bytes > UINT64_MAX / 8)
-        return {};
+        return { };
     return bytes * 8;
 }
-}
+} // namespace dacoviewer
 #endif
