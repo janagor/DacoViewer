@@ -47,7 +47,10 @@ public:
     }
     Q_INVOKABLE void applyRaw(int mode, unsigned dictionary, unsigned lc, unsigned lp, unsigned pb,
                               QString size);
-    bool canReplay() const { return m_snapshot && m_snapshot->format <= Format::Gzip; }
+    bool canReplay() const
+    {
+        return m_snapshot && m_snapshot->format <= Format::Gzip && m_snapshot->status != Status::Io;
+    }
     bool canInspect() const { return m_selected && m_selected->kind == Kind::Unit; }
     Q_INVOKABLE void inspectUnit();
     QStringList experiments() const;

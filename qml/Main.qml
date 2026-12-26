@@ -278,7 +278,9 @@ ApplicationWindow {
         spacing: 12
         RowLayout {
             visible: session.rawVersion(format.currentIndex) > 0
-            Label { text: "Dictionary bytes" }
+            Label {
+                text: "Dictionary bytes"
+            }
             SpinBox {
                 id: dictionary
                 editable: true
@@ -290,16 +292,39 @@ ApplicationWindow {
             }
             RowLayout {
                 visible: session.rawVersion(format.currentIndex) === 1
-                Label { text: "lc" }
-                SpinBox { id: lc; from: 0; to: 8; value: 3 }
-                Label { text: "lp" }
-                SpinBox { id: lp; from: 0; to: 4 }
-                Label { text: "pb" }
-                SpinBox { id: pb; from: 0; to: 4; value: 2 }
+                Label {
+                    text: "lc"
+                }
+                SpinBox {
+                    id: lc
+                    from: 0
+                    to: 8
+                    value: 3
+                }
+                Label {
+                    text: "lp"
+                }
+                SpinBox {
+                    id: lp
+                    from: 0
+                    to: 4
+                }
+                Label {
+                    text: "pb"
+                }
+                SpinBox {
+                    id: pb
+                    from: 0
+                    to: 4
+                    value: 2
+                }
                 TextField {
                     id: rawLength
                     placeholderText: "Output size or blank"
-                    validator: IntValidator { bottom: 0; top: 536870912 }
+                    validator: IntValidator {
+                        bottom: 0
+                        top: 536870912
+                    }
                 }
             }
             Button {

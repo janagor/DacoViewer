@@ -342,10 +342,17 @@ def run(engine, url):
         ("sample.xz", 18, 0, b"ABCD"), ("sample.br", 19, 0, b"ABCD"),
         ("sample.flac", 20, 0, bytes.fromhex("00800000ff7f0100")),
         ("sample.7z", 21, 2, b"ABCD"),
+        ("two.zip", 6, 2, b"ABCD"), ("signed.zip", 6, 1, b"ABCD"),
+        ("unsigned.zip", 6, 1, b"ABCD"), ("wrapped.tgz", 8, 1, b"ABCD"),
+        ("wrapped.tbz", 9, 1, b"ABCD"), ("delta.xz", 18, 0, b"ABCD"),
+        ("unchecked.xz", 18, 0, b"ABCD"), ("adam.png", 11, 0, bytes.fromhex("ff0000") * 2),
+        ("wide.tif", 13, 1, bytes.fromhex("ff0000") * 2),
+        ("packed.tif", 13, 1, bytes.fromhex("ff0000") * 2),
+        ("flate.tif", 13, 1, bytes.fromhex("ff0000") * 2),
     ]
     for name, fmt, unit, expected in samples:
         data = (Path(__file__).parent / "corpus" / name).read_bytes()
-        mode = fmt if fmt in (15, 16, 17, 19) else 0
+        mode = fmt if fmt in (8, 9, 15, 16, 17, 19) else 0
         if not mode:
             pick(page, name, data)
             assert result()[1:3] == (fmt, 1 if fmt in (6, 7, 21) else 0), name

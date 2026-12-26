@@ -73,6 +73,13 @@ void Inspection::nested(Format format, const std::vector<Range> &segments, Offse
     if (!parent || segments.empty() || !a.remainingRecords(limits) || limits.output <= a.delivered)
         return;
     Bytes data;
+    size_t size = 0;
+    for (auto part : segments) {
+        if (!part.length() || part.end > bytes.size() || part.length() > bytes.size() - size)
+            return;
+        size += size_t(part.length());
+    }
+    data.reserve(size);
     std::vector<Offset> starts;
     for (auto segment : segments) {
         if (!active() || segment.end > bytes.size()
@@ -124,7 +131,19 @@ void Inspection::nested(Format format, const std::vector<Range> &segments, Offse
             if (whole && sameOutput) {
                 n.mapping = event.mapping;
                 n.output = event.output;
+                n.dependency = event.dependency;
+                // The only child sharing parent plaintext is ZIP's one contiguous payload.
+                auto relocate = [&](Range bits) {
+                    auto delta = segments.front().begin * 8;
+                    return bits.length() ? Range{ bits.begin + delta, bits.end + delta } : Range{ };
+                };
+                n.codeBits = relocate(event.codeBits);
+                n.distanceBits = relocate(event.distanceBits);
                 n.verified = n.output.length() && n.output.end <= a.verified;
+            }
+            if (whole) {
+                n.widths = event.widths;
+                n.text = event.text;
             }
             if (!a.add(std::move(n), limits))
                 return;

@@ -127,12 +127,12 @@ bool drl(std::span<const Byte> bytes)
 {
     return bytes.size() >= 4 && std::memcmp(bytes.data(), "DRL1", 4) == 0;
 }
-void raw(Source &source, Analysis &result, const Limits &limits, StopToken)
+void raw(Source &source, Analysis &result, const Limits &limits, StopToken stop)
 {
 #ifdef DACOVIEWER_CODEC
     if (source.size() >= 13) {
         Byte header[5]{ };
-        if (readExact(source, 0, header) == Status::Complete
+        if (readExact(source, 0, header, stop) == Status::Complete
             && std::to_integer<unsigned>(header[0]) < 225) {
             unsigned size = 0;
             for (unsigned i = 1; i < 5; ++i)
@@ -143,6 +143,7 @@ void raw(Source &source, Analysis &result, const Limits &limits, StopToken)
     }
 #else
     (void)source;
+    (void)stop;
 #endif
     result.add({ 0, 0, Kind::Scope, "Raw bytes", { 0, result.size * 8 } }, limits);
 }
@@ -151,7 +152,6 @@ std::span<const Descriptor> formats()
 {
     static constexpr Descriptor descriptors[] = {
         { Format::Drl, "DRL1", drl, inspectDrl },
-        { Format::Zlib, "zlib", zlibHeader, inspectZlib },
 #ifdef DACOVIEWER_CODEC
         { Format::Gzip, "gzip", gzipHeader, decodeGzip },
         { Format::Deflate, "DEFLATE", [](std::span<const Byte>) { return false; }, decodeDeflate },
@@ -201,6 +201,7 @@ std::span<const Descriptor> formats()
         { Format::SevenZip, "7z", [](Prefix p) { return starts(p, "7z\274\257\047\034"); },
           inspectSeven },
 #endif
+        { Format::Zlib, "zlib", zlibHeader, inspectZlib },
         { Format::Raw, "Raw", [](std::span<const Byte>) { return true; }, raw }
     };
     return descriptors;

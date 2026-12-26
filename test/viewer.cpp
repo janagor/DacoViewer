@@ -3,6 +3,9 @@
 #include <QTemporaryDir>
 #include <QEventLoop>
 #include <QTimer>
+#ifdef DACOVIEWER_CODEC
+#  include "vectors.h"
+#endif
 
 int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
 {
@@ -80,5 +83,55 @@ int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
             return 8;
 #endif
     }
+#ifdef DACOVIEWER_CODEC
+    using namespace dacoviewer;
+    auto finish = [&] {
+        QEventLoop loop;
+        QObject::connect(&controller, &Controller::changed, &loop, [&] {
+            if (!controller.busy())
+                loop.quit();
+        });
+        if (controller.busy())
+            loop.exec();
+        return !controller.failed();
+    };
+    for (auto &example : examples) {
+        auto wire = vectorBytes(example.name);
+        QFile file(directory.filePath(
+                QString::fromLatin1(example.name.data(), qsizetype(example.name.size()))));
+        if (!file.open(QIODevice::WriteOnly)
+            || file.write(reinterpret_cast<const char *>(wire.data()), qint64(wire.size()))
+                    != qint64(wire.size()))
+            return 17;
+        file.close();
+        auto mode = int(example.mode);
+        controller.open(QUrl::fromLocalFile(file.fileName()), mode);
+        if (controller.rawVersion(mode))
+            controller.applyRaw(mode, 4096, 3, 0, 2, { });
+        if (!finish() || controller.canReplay() || controller.canCompare())
+            return 18;
+        if (example.unit) {
+            auto *model = controller.structure();
+            unsigned units = 0;
+            for (int row = 0; row < model->rowCount(); ++row) {
+                controller.chooseIndex(model->index(row, 0));
+                if (controller.canInspect() && ++units == example.unit)
+                    break;
+            }
+            if (units != example.unit)
+                return 19;
+            controller.inspectUnit();
+            if (!finish())
+                return 20;
+        }
+        if (!controller.output()->rowCount())
+            return 21;
+        if (example.format >= Format::Qoi && example.format <= Format::Tiff) {
+            if (controller.thumbnail().isEmpty() || !controller.pixel(0.1, 0.1).contains("RGBA"))
+                return 22;
+        } else if (example.format != Format::Flac && !controller.thumbnail().isEmpty())
+            return 23;
+    }
+#endif
     return 0;
 }

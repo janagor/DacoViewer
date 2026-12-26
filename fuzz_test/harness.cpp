@@ -25,11 +25,12 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *input, size_t size)
     limits.page = 257;
     Format format = Format::Auto;
 #  if defined(FUZZ_expanded)
-    if(!size)return 0;
-    limits.unit=1+(input[size-1]&1);
-    limits.dictionary=4096;
-    if(input[0]<16)
-        format=Format(unsigned(Format::Zip)+input[0]);
+    if (!size)
+        return 0;
+    limits.unit = 1 + (input[size - 1] & 1);
+    limits.dictionary = 4096;
+    if (input[0] < 16)
+        format = Format(unsigned(Format::Zip) + input[0]);
 #  elif defined(FUZZ_decoder)
     format = Format::Drl;
 #  elif defined(FUZZ_deflate)

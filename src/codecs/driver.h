@@ -2,6 +2,7 @@
 #define DACOVIEWER_DRIVER_H
 #include <dacoviewer/analysis.h>
 #include <dacoexec/decoder.hpp>
+#include <dacoexec/error.hpp>
 #include <algorithm>
 namespace dacoviewer {
 inline void codecError(Analysis &a, dacoexec::failure error)
@@ -40,8 +41,8 @@ inline void codecError(Analysis &a, dacoexec::failure error)
     a.field = int(error.field_);
     a.fail(status,
            status == Status::Integrity ? "Integrity check failed"
-                                       : "Decoder error " + std::to_string(a.code) + " in field "
-                           + std::to_string(a.field),
+                                       : dacoexec::make_error_code(error).message() + " (field "
+                           + std::to_string(a.field) + ")",
            error.has_offset_ ? std::optional(error.bit_offset_) : std::nullopt);
 }
 template <class Decoder, class Step>

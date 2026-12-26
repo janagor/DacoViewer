@@ -27,6 +27,16 @@ constexpr Example examples[] = {
     { "sample.br", Format::Brotli, 0, 4, Format::Brotli },
     { "sample.flac", Format::Flac, 0, 8 },
     { "sample.7z", Format::SevenZip, 2, 4 },
+    { "adam.png", Format::Png, 0, 6 },
+    { "wide.tif", Format::Tiff, 1, 6 },
+    { "packed.tif", Format::Tiff, 1, 6 },
+    { "flate.tif", Format::Tiff, 1, 6 },
+    { "unchecked.xz", Format::Xz, 0, 4 },
+    { "delta.xz", Format::Xz, 0, 4 },
+    { "signed.zip", Format::Zip, 1, 4 },
+    { "unsigned.zip", Format::Zip, 1, 4 },
+    { "wrapped.tgz", Format::TarGzip, 1, 4, Format::TarGzip },
+    { "wrapped.tbz", Format::TarBzip, 1, 4, Format::TarBzip },
 };
 inline Bytes vectorBytes(std::string_view name)
 {

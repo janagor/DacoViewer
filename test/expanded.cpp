@@ -197,3 +197,37 @@ TEST_CASE("Expanded formats agree across file pages and memory after determinist
     }
     std::filesystem::remove(path);
 }
+TEST_CASE("Explicit overrides and strong signatures precede the zlib hint")
+{
+    for (auto &example : examples) {
+        Memory source(vectorBytes(example.name));
+        CHECK(analyze(source, Format::Raw).format == Format::Raw);
+        if (example.mode == Format::Auto)
+            CHECK(analyze(source).format == example.format);
+    }
+    Memory source({ });
+    CHECK(analyze(source, Format(1000)).status == Status::Unsupported);
+}
+TEST_CASE("ZIP archive index survives selection failure")
+{
+    auto wire = vectorBytes("two.zip");
+    wire[6] ^= Byte{ 1 };
+    Memory file(wire);
+    Limits limits;
+    limits.unit = 1;
+    auto bad = analyze(file, Format::Zip, limits);
+    CHECK(bad.status != Status::Complete);
+    CHECK(std::ranges::count_if(bad.nodes, [](auto &n) { return n.kind == Kind::Unit; }) == 2);
+    limits.unit = 2;
+    CHECK(analyze(file, Format::Zip, limits).status == Status::Complete);
+}
+TEST_CASE("Raw LZMA checks the declared length")
+{
+    Memory stream(vectorBytes("raw1"));
+    Limits limits;
+    limits.dictionary = 4096;
+    limits.rawSize = 3;
+    CHECK(analyze(stream, Format::RawLzma, limits).status != Status::Complete);
+    limits.lc = 9;
+    CHECK(analyze(stream, Format::RawLzma, limits).status == Status::Invalid);
+}

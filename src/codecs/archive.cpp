@@ -78,7 +78,8 @@ void inspectZip(Inspection &s)
     }
     if (selected.flags_ & 8) {
         auto at = start + packed;
-        auto signature = s.number(size_t(at), 4) == 0x08074b50;
+        auto signature = s.number(size_t(at), 4) == 0x08074b50
+                && s.number(size_t(at + 4), 4) == selected.crc_;
         auto width = selected.wide_sizes_ || s.number(off + 18, 4) == UINT32_MAX
                 || s.number(off + 22, 4) == UINT32_MAX;
         s.field("Data descriptor", at, (width ? 20u : 12u) + (signature ? 4u : 0u), 0, unit);

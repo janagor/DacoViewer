@@ -1,5 +1,7 @@
 """Generate small local fixtures using independent command line tools."""
 import io
+import bz2
+import gzip
 import lzma
 import os
 import struct
@@ -33,6 +35,24 @@ def generate():
         info = tarfile.TarInfo('a' * 110)
         info.size = len(data)
         tar.addfile(info, io.BytesIO(data))
+    tarbytes = Path('sample.tar').read_bytes()
+    Path('wrapped.tgz').write_bytes(gzip.compress(tarbytes, mtime=0))
+    Path('wrapped.tbz').write_bytes(bz2.compress(tarbytes))
+    class Pipe(io.BytesIO):
+        def seekable(self):
+            return False
+
+        def seek(self, *args):
+            raise io.UnsupportedOperation()
+
+    pipe = Pipe()
+    with zipfile.ZipFile(pipe, 'w') as archive:
+        archive.writestr(zipfile.ZipInfo('name'), data, zipfile.ZIP_DEFLATED)
+    signed = pipe.getvalue()
+    Path('signed.zip').write_bytes(signed)
+    unsigned = signed.replace(b'PK\x07\x08', b'')
+    ptr = struct.unpack('<I', unsigned[-6:-2])[0]
+    Path('unsigned.zip').write_bytes(unsigned[:-6]+struct.pack('<I', ptr-4)+unsigned[-2:])
     pixels = bytes.fromhex('ff000000ff00')
     z = zlib.compress(b'\0' + pixels)
     Path('split.png').write_bytes(bytes.fromhex('89504e470d0a1a0a') +
@@ -42,12 +62,20 @@ def generate():
         + b'\xfe' + pixels[:3] + b'\xfe' + pixels[3:] + bytes(7) + b'\1')
     Path('sample.gif').write_bytes(tool('magick', '-size', '2x1', 'xc:red', 'xc:lime', 'gif:-'))
     Path('sample.tif').write_bytes(tool('magick', '-size', '2x1', 'xc:red', 'xc:lime', '-depth', '8', '-type', 'TrueColor', '-compress', 'None', 'tiff:-'))
+    for dest, compression in [('wide.tif', 'LZW'), ('packed.tif', 'RLE'), ('flate.tif', 'Zip')]:
+        Path(dest).write_bytes(tool('magick', '-size', '2x1', 'xc:red', '-depth', '8', '-type', 'TrueColor',
+                                    '-define', 'tiff:endian=msb', '-compress', compression,
+                                    'tiff64:-' if dest == 'wide.tif' else 'tiff:-'))
+    Path('adam.png').write_bytes(tool('magick', '-size', '2x1', 'xc:red', '-strip', '-interlace', 'PNG', 'PNG24:-'))
     Path('sample.zst').write_bytes(tool('zstd', '-q', '-c', data=data))
     Path('sample.br').write_bytes(tool('brotli', '-c', data=data))
     Path('sample.lzma').write_bytes(lzma.compress(data, format=lzma.FORMAT_ALONE))
     Path('sample.xz').write_bytes(lzma.compress(data))
     for label, method in [('raw1', lzma.FILTER_LZMA1), ('raw2', lzma.FILTER_LZMA2)]:
         Path(label).write_bytes(lzma.compress(data, format=lzma.FORMAT_RAW, filters=[dict(id=method, dict_size=4096)]))
+    Path('unchecked.xz').write_bytes(lzma.compress(data, check=lzma.CHECK_NONE))
+    Path('delta.xz').write_bytes(lzma.compress(data, check=lzma.CHECK_CRC32, filters=[
+        dict(id=lzma.FILTER_ARM), dict(id=lzma.FILTER_DELTA, dist=1), dict(id=lzma.FILTER_LZMA2, dict_size=4096)]))
     samples = struct.pack('<hhhh', -32768, 0, 32767, 1)
     Path('sample.flac').write_bytes(tool('flac', '--silent', '--no-padding', '--no-seektable',
         '--force-raw-format', '--endian=little', '--sign=signed', '--channels=1', '--bps=16',

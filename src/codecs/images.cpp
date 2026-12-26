@@ -101,13 +101,16 @@ void qoiImage(Source &source, Inspection &s)
         i += len;
         out = next;
     }
-    s.field("End marker", i, 8);
+    if (i + 8 == s.bytes.size())
+        s.field("End marker", i, 8);
     qoi::decoder decoder;
     if (!s.check(decoder.reset(caps)))
         return;
     raster(source, s, decoder);
     a.verified = 0;
-    a.description = "No checksum · ";
+    a.description = "No checksum";
+    if (a.status == Status::Complete)
+        a.description += " · ";
     if (a.status == Status::Complete)
         preview(a, layout, a.preview);
 }

@@ -449,7 +449,7 @@ QString Controller::detail() const
         text += "\nNo linked output";
     if (n.label == "Repeat")
         text += "\nRepeat the following byte " + QString::number(n.output.length()) + " times.";
-    if (n.label == "Match")
+    if (n.label == "Match" && n.output.length())
         text += QString("\nHistory [%1, %2) · length code %3 bits, distance code %4 bits")
                         .arg(n.dependency.begin)
                         .arg(n.dependency.end)
@@ -461,7 +461,7 @@ QString Controller::detail() const
         text += QString("\nMember %1").arg(n.member);
     if (n.sequence)
         text += QString("\nEvent %1 · block %2").arg(n.sequence).arg(n.block);
-    if (n.label == "Literal")
+    if (n.label == "Literal" && n.output.length())
         text += "\nCopy literal bytes from the packet.";
     if (n.kind == Kind::Integrity)
         text += "\nIntegrity field. Check the stream status for validation.";
