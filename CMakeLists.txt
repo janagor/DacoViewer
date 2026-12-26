@@ -37,7 +37,7 @@ if(DACOVIEWER_WITH_DACOEXEC AND (BUILD_TESTING OR EMSCRIPTEN OR PROJECT_IS_TOP_L
   # Embed the independent corpus in native and Wasm snapshots without a virtual filesystem.
   set(corpus "")
   set(vectors two.zip wide.zip signed.zip unsigned.zip sample.tar wrapped.tgz wrapped.tbz
-              sample.qoi split.png adam.png sample.gif sample.tif wide.tif packed.tif flate.tif
+              sample.qoi tiles.tif palette.png key.png gray.png split.png adam.png sample.gif sample.tif wide.tif packed.tif flate.tif
               sample.zst sample.lzma raw1 raw2 sample.xz delta.xz unchecked.xz sample.br sample.flac sample.7z)
   foreach(name IN LISTS vectors)
     set(vector "${CMAKE_CURRENT_SOURCE_DIR}/test/corpus/${name}")

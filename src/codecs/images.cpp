@@ -135,6 +135,28 @@ void pngImage(Source &source, Inspection &s)
         auto id = s.field(type, at, 12 + length, length, 0, Kind::Scope);
         s.field("CRC32", at + 8 + length, 4, s.number(at + 8 + size_t(length), 4, true), id,
                 Kind::Integrity);
+        auto body = at + 8;
+        if (type == "PLTE" && length <= 768 && length % 3 == 0) {
+            for (size_t i = 0; i < length; i += 3)
+                s.field("Palette RGB " + to_string(i / 3), body + i, 3, s.number(body + i, 3, true),
+                        id);
+        }
+        if (type == "tRNS") {
+            auto color = s.number(25, 1);
+            if (color == 3 && length <= 256) {
+                for (size_t i = 0; i < length; ++i)
+                    s.field("Palette alpha " + to_string(i), body + i, 1, s.number(body + i, 1),
+                            id);
+            } else if (color == 0 && length == 2) {
+                s.field("Transparent gray", body, 2, s.number(body, 2, true), id);
+            } else if (color == 2 && length == 6) {
+                constexpr const char *names[] = { "Transparent red", "Transparent green",
+                                                  "Transparent blue" };
+                for (unsigned channel = 0; channel < 3; ++channel)
+                    s.field(names[channel], body + channel * 2, 2,
+                            s.number(body + channel * 2, 2, true), id);
+            }
+        }
         if (type == "IDAT" && length) {
             if (!parent)
                 parent = id;
@@ -251,6 +273,47 @@ void gifImage(Inspection &s)
         }
     }
 }
+void tiffTag(Inspection &s, Offset page, size_t at, size_t width, bool big)
+{
+    auto key = s.number(at, 2, big), type = s.number(at + 2, 2, big),
+         count = s.number(at + 4, width, big);
+    auto name = key == 256 ? "Width"
+            : key == 257   ? "Height"
+            : key == 273   ? "Strip offsets"
+            : key == 279   ? "Strip byte counts"
+            : key == 324   ? "Tile offsets"
+            : key == 325   ? "Tile byte counts"
+            : key == 317   ? "Predictor"
+            : key == 259   ? "Compression"
+                           : "Tag";
+    std::string label = std::string(name) + " " + to_string(key);
+    constexpr unsigned widths[] = { 0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8, 4, 0, 0, 8, 8, 8 };
+    if (type >= std::size(widths) || !widths[type] || !count)
+        return;
+    auto size = widths[type];
+    auto field = at + 4 + width;
+    bool indirect = count > width / size;
+    auto start = indirect ? s.number(field, width, big) : field;
+    if (start > s.bytes.size() || count > (s.bytes.size() - start) / size)
+        return;
+    auto id =
+            s.field(label, at, 4 + 2 * width, s.number(size_t(start), size, big), page, Kind::Scope,
+                    "Type " + to_string(type) + " · " + to_string(count)
+                            + (indirect ? " indirect" : " inline") + " values");
+    if (!id)
+        return;
+    s.field("Type", at + 2, 2, type, id);
+    s.field("Count", at + 4, width, count, id);
+    if (indirect)
+        s.field("Value offset", field, width, start, id);
+    for (Offset i = 0; i < count && s.active(); ++i) {
+        auto pos = size_t(start + i * size);
+        if (!s.field(label + " [" + to_string(i) + "]", pos, size, s.number(pos, size, big), id)) {
+            s.a.omit(0, count - i - 1);
+            break;
+        }
+    }
+}
 void tiffImage(Inspection &s)
 {
     auto &a = s.a;
@@ -288,16 +351,7 @@ void tiffImage(Inspection &s)
                                   + (spec.predictor_ ? " · predictor" : ""));
         at += countSize;
         for (Offset i = 0; i < count && s.active(); ++i, at += tagSize) {
-            auto key = s.number(size_t(at), 2, big);
-            auto name = key == 273 ? "Strip offsets"
-                    : key == 279   ? "Strip byte counts"
-                    : key == 324   ? "Tile offsets"
-                    : key == 325   ? "Tile byte counts"
-                    : key == 317   ? "Predictor"
-                    : key == 259   ? "Compression"
-                                   : "Tag";
-            s.field(std::string(name) + " " + to_string(key), at, tagSize,
-                    s.number(size_t(at) + 4, width, big), id);
+            tiffTag(s, id, size_t(at), width, big);
         }
         at = s.number(size_t(at), width, big);
         if (ordinal == std::max(1u, s.limits.unit))

@@ -67,6 +67,16 @@ def generate():
                                     '-define', 'tiff:endian=msb', '-compress', compression,
                                     'tiff64:-' if dest == 'wide.tif' else 'tiff:-'))
     Path('adam.png').write_bytes(tool('magick', '-size', '2x1', 'xc:red', '-strip', '-interlace', 'PNG', 'PNG24:-'))
+    Path('tiles.tif').write_bytes(tool('magick', '-size', '17x2', 'xc:red', '-depth', '8', '-type', 'TrueColor',
+                                    '-define', 'tiff:tile-geometry=16x16', '-interlace', 'plane', '-compress', 'None', 'tiff:-'))
+
+    def png(name, color, depth, extra, raw):
+        Path(name).write_bytes(bytes.fromhex('89504e470d0a1a0a') +
+            chunk(b'IHDR', struct.pack('>IIBBBBB', 2, 1, depth, color, 0, 0, 0)) +
+            extra + chunk(b'IDAT', zlib.compress(b'\0' + raw)) + chunk(b'IEND', b''))
+    png('palette.png', 3, 1, chunk(b'PLTE', pixels) + chunk(b'tRNS', b'\x11\xff'), b'\x40')
+    png('key.png', 2, 16, chunk(b'tRNS', bytes.fromhex('123456789abc')), bytes.fromhex('123456789abcffffffffffff'))
+    png('gray.png', 0, 16, chunk(b'tRNS', b'\x12\x34'), bytes.fromhex('1234ffff'))
     Path('sample.zst').write_bytes(tool('zstd', '-q', '-c', data=data))
     Path('sample.br').write_bytes(tool('brotli', '-c', data=data))
     Path('sample.lzma').write_bytes(lzma.compress(data, format=lzma.FORMAT_ALONE))

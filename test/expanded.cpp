@@ -296,3 +296,54 @@ TEST_CASE("Selecting a later frame isolates its checksum and links output to phy
         CHECK(node->verified);
     }
 }
+namespace {
+const Node &fieldAt(const Analysis &a, std::string_view name, Offset offset, Offset size)
+{
+    auto it = std::ranges::find_if(a.nodes, [&](auto &n) {
+        return n.label == name && n.bits == Range{ offset * 8, (offset + size) * 8 };
+    });
+    INFO(name);
+    REQUIRE(it != a.nodes.end());
+    return *it;
+}
+} // namespace
+TEST_CASE("TIFF scalar values and payload tables preserve byte order and spans")
+{
+    Memory wide(vectorBytes("wide.tif"));
+    auto big = analyze(wide);
+    CHECK(fieldAt(big, "Compression 259 [0]", 104, 2).value == 5);
+    CHECK(fieldAt(big, "Strip offsets 273 [0]", 164, 8).value == 16);
+    Memory classic(vectorBytes("sample.tif"));
+    auto two = analyze(classic);
+    CHECK(fieldAt(two, "Strip offsets 273 [0]", 108, 4).value == 8);
+    CHECK(fieldAt(two, "Strip offsets 273 [0]", 382, 4).value == 282);
+    Memory tiled(vectorBytes("tiles.tif"));
+    auto planes = analyze(tiled);
+    REQUIRE(planes.status == Status::Complete);
+    CHECK(fieldAt(planes, "Tag 284 [0]", 1650, 2).value == 2);
+    for (unsigned i = 0; i < 6; ++i) {
+        auto slot = " [" + std::to_string(i) + "]";
+        CHECK(fieldAt(planes, "Tile offsets 324" + slot, 1760 + 4 * i, 4).value == 8 + 256 * i);
+        CHECK(fieldAt(planes, "Tile byte counts 325" + slot, 1748 + 2 * i, 2).value == 256);
+    }
+}
+TEST_CASE("PNG palette indices and transparent keys retain full precision")
+{
+    Memory indexed(vectorBytes("palette.png"));
+    auto palette = analyze(indexed);
+    REQUIRE(palette.status == Status::Complete);
+    CHECK(palette.preview == Bytes{ Byte{ 64 } });
+    CHECK(fieldAt(palette, "Palette RGB 0", 41, 3).value == 0xff0000);
+    CHECK(fieldAt(palette, "Palette alpha 0", 59, 1).value == 17);
+    CHECK(palette.thumbnail[3] == Byte{ 17 });
+    Memory rgb(vectorBytes("key.png"));
+    auto color = analyze(rgb);
+    CHECK(fieldAt(color, "Transparent blue", 45, 2).value == 0x9abc);
+    REQUIRE(color.thumbnail.size() == 8);
+    CHECK(color.thumbnail[3] == Byte{ 0 });
+    Memory gray(vectorBytes("gray.png"));
+    auto mono = analyze(gray);
+    CHECK(fieldAt(mono, "Transparent gray", 41, 2).value == 0x1234);
+    REQUIRE(mono.thumbnail.size() == 8);
+    CHECK(mono.thumbnail[3] == Byte{ 0 });
+}
