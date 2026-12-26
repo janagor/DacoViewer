@@ -82,7 +82,9 @@ public:
     Q_INVOKABLE void choose(QString id);
     Q_INVOKABLE void chooseIndex(QModelIndex index)
     {
-        choose(m_tree.data(index, Qt::UserRole).toString());
+        auto id = m_tree.data(index, Qt::UserRole);
+        if (id.isValid())
+            choose(id.toString());
     }
     Q_INVOKABLE void hit(bool decoded, int row, int column, int bit = -1);
     Q_INVOKABLE void seek(QString offset);

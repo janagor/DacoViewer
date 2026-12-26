@@ -33,6 +33,15 @@ int main(int argc, char **argv)
     }
     if (input.data(stale, Qt::UserRole).isValid())
         return 24;
+    auto staleChild = tree.locate("2");
+    auto replacement = std::make_shared<Analysis>(*snapshot);
+    replacement->nodes[0].label = "Replacement";
+    tree.reset(replacement);
+    if (tree.data(stale, Qt::UserRole).isValid() || tree.rowCount(stale)
+        || tree.parent(staleChild).isValid() || tree.data(staleChild, Qt::DisplayRole).isValid()
+        || tree.locate("2").parent() != tree.index(0, 0)
+        || tree.data(tree.index(0, 0), Qt::DisplayRole).toString() != "Replacement")
+        return 33;
     QSignalSpy updates(&input, &ByteRows::dataChanged);
     input.accept({ 1, 0, Bytes(9) });
     if (!updates.empty())
@@ -87,6 +96,18 @@ int main(int argc, char **argv)
             return 6;
     if (controller.wireStats()["bins"].toList().size() != 256)
         return 16;
+    auto oldIndex = controller.structure()->index(0, 0);
+    controller.reopen();
+    while (controller.busy())
+        if (!change.wait(3000))
+            return 34;
+    controller.choose("2");
+    controller.chooseIndex(oldIndex);
+    if (controller.selectedId() != "2")
+        return 35;
+    controller.chooseIndex(controller.structure()->index(0, 0));
+    if (controller.selectedId() != "1")
+        return 36;
     if (controller.canCompare()) {
         controller.compare();
         while (controller.busy())

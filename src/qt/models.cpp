@@ -4,6 +4,9 @@ namespace dacoviewer {
 void Structure::reset(Snapshot snapshot)
 {
     beginResetModel();
+    // Node numbers restart at one on every snapshot. Give the replacement
+    // a fresh range of Qt identities so queued clicks cannot alias it.
+    m_baseId += m_rows.size();
     m_snapshot = std::move(snapshot);
     const auto count = m_snapshot ? m_snapshot->nodes.size() : 0;
     m_children.clear();
@@ -19,7 +22,7 @@ void Structure::reset(Snapshot snapshot)
 }
 bool Structure::owns(const QModelIndex &index) const
 {
-    const auto id = index.internalId();
+    const auto id = nodeId(index);
     return m_snapshot && index.isValid() && index.model() == this && index.column() == 0 && id
             && id <= m_snapshot->nodes.size() && id < m_rows.size() && m_rows[id] == index.row();
 }
@@ -31,27 +34,27 @@ QModelIndex Structure::index(int row, int column, const QModelIndex &parent) con
 {
     if (!hasIndex(row, column, parent))
         return { };
-    return createIndex(row, column,
-                       m_children[parent.isValid() ? parent.internalId() : 0][size_t(row)]);
+    auto id = m_children[parent.isValid() ? nodeId(parent) : 0][size_t(row)];
+    return createIndex(row, column, m_baseId + id);
 }
 QModelIndex Structure::parent(const QModelIndex &child) const
 {
     if (!owns(child))
         return { };
-    auto parent = m_snapshot->nodes[child.internalId() - 1].parent;
-    return parent ? createIndex(m_rows[parent], 0, parent) : QModelIndex{ };
+    auto parent = m_snapshot->nodes[nodeId(child) - 1].parent;
+    return parent ? createIndex(m_rows[parent], 0, m_baseId + quintptr(parent)) : QModelIndex{ };
 }
 int Structure::rowCount(const QModelIndex &parent) const
 {
     if (!m_snapshot || (parent.isValid() && !owns(parent)))
         return 0;
-    return int(m_children[parent.isValid() ? parent.internalId() : 0].size());
+    return int(m_children[parent.isValid() ? nodeId(parent) : 0].size());
 }
 QVariant Structure::data(const QModelIndex &index, int role) const
 {
     if (!owns(index))
         return { };
-    const auto &node = m_snapshot->nodes[index.internalId() - 1];
+    const auto &node = m_snapshot->nodes[nodeId(index) - 1];
     if (role == Qt::DisplayRole)
         return QString::fromUtf8(node.label.data(), qsizetype(node.label.size()));
     if (role == Qt::UserRole)
@@ -65,7 +68,8 @@ QHash<int, QByteArray> Structure::roleNames() const
 QModelIndex Structure::locate(QString id) const
 {
     auto key = id.toULongLong();
-    return key && key < m_rows.size() ? createIndex(m_rows[key], 0, key) : QModelIndex{ };
+    return key && key < m_rows.size() ? createIndex(m_rows[key], 0, m_baseId + quintptr(key))
+                                      : QModelIndex{ };
 }
 namespace {
 constexpr int columns = 8;

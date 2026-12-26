@@ -21,6 +21,8 @@ public:
 
 private:
     bool owns(const QModelIndex &index) const;
+    quintptr nodeId(const QModelIndex &index) const { return index.internalId() - m_baseId; }
+    quintptr m_baseId = 0;
     Snapshot m_snapshot;
     std::vector<std::vector<size_t>> m_children;
     std::vector<int> m_rows;
