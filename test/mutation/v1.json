@@ -1,4 +1,5 @@
 [
+  ["src/codecs/driver.h","auto p = decoder.progress();","if (auto failure = result.error_if()) return codecError(a, *failure); auto p = decoder.progress();","failed decoder step still delivers earlier verified bytes"],
   ["src/codecs/driver.h","a.members = p.members_;","a.members = 0;","gzip member boundaries and verified prefixes"],
   ["src/codecs/driver.h","std::min(a.delivered, p.verified_bytes_)","a.delivered","gzip member boundaries and verified prefixes"],
   ["src/codecs/inflate.cpp","auto observation = codec->observation();","if (a.status == Status::Integrity) { a.status=Status::Complete; return; } auto observation = codec->observation();","zlib checksum and raw DEFLATE expansion caps"],

@@ -255,32 +255,43 @@ TEST_CASE("deterministic bit mutations agree across file and memory sources")
 {
     constexpr unsigned seed = 0x44a31u;
     std::mt19937 random(seed);
-    auto path = "mutations.drl";
-    auto original = example();
-    for (unsigned bit = 0; bit < original.size() * 8; bit++) {
-        auto data = original;
-        data[bit / 8] ^= Byte(1u << (bit % 8));
-        Limits limits;
-        limits.page = 1 + random() % 17;
-        limits.frame = 64;
-        limits.output = 128;
-        std::ofstream(path, std::ios::binary)
-                .write(reinterpret_cast<const char *>(data.data()), std::streamsize(data.size()));
-        auto file = openFile(path, 1);
-        REQUIRE(file);
-        auto actual = analyze(*file, Format::Drl, limits);
-        limits.page = 64;
-        auto reference = inspect(data, limits);
-        CAPTURE(bit);
-        REQUIRE(actual.status == reference.status);
-        CHECK(actual.verified <= actual.delivered);
-        CHECK(actual.delivered <= limits.output);
-        CHECK(actual.preview == reference.preview);
-        for (auto &node : actual.nodes) {
-            CHECK(node.bits.begin <= node.bits.end);
-            CHECK(node.bits.end <= data.size() * 8);
-            if (node.verified)
-                CHECK(node.output.end <= actual.verified);
+    auto path = "mutations.bin";
+    std::vector<std::pair<Format, Bytes>> cases{ { Format::Drl, example() } };
+#ifdef DACOVIEWER_CODEC
+    cases.emplace_back(Format::Deflate, bytes({ 0x72, 4, 0x0c, 8, 0 }));
+    cases.emplace_back(Format::Zlib, bytes({ 0x78, 0x9c, 0x72, 4, 0x0c, 8, 0, 2, 0x8e, 1, 5 }));
+    cases.emplace_back(Format::Gzip, bytes({ 31,   139, 8, 0,   0, 0,  0,   0, 2, 255, 0x72, 4,
+                                             0x0c, 8,   0, 241, 8, 13, 155, 4, 0, 0,   0 }));
+#endif
+    for (auto &[format, original] : cases) {
+        for (unsigned bit = 0; bit < original.size() * 8; bit++) {
+            auto data = original;
+            data[bit / 8] ^= Byte(1u << (bit % 8));
+            Limits limits;
+            limits.page = 1 + random() % 17;
+            limits.frame = 64;
+            limits.output = 128;
+            std::ofstream(path, std::ios::binary)
+                    .write(reinterpret_cast<const char *>(data.data()),
+                           std::streamsize(data.size()));
+            auto file = openFile(path, 1);
+            REQUIRE(file);
+            auto actual = analyze(*file, format, limits);
+            limits.page = 64;
+            Memory memory(data);
+            auto reference = analyze(memory, format, limits);
+            CAPTURE(format, bit);
+            REQUIRE(actual.status == reference.status);
+            CHECK(actual.verified <= actual.delivered);
+            CHECK(actual.delivered <= limits.output);
+            CHECK(actual.preview == reference.preview);
+            CHECK(actual.verified == reference.verified);
+            for (auto &node : actual.nodes) {
+                CHECK(node.bits.begin <= node.bits.end);
+                CHECK(node.bits.end <= data.size() * 8);
+                if (node.verified)
+                    CHECK(node.output.end <= actual.verified);
+            }
         }
     }
     std::filesystem::remove(path);
@@ -710,5 +721,25 @@ TEST_CASE("terminal stream extents leave unparsed and replayed prefixes unclassi
     CHECK(replay.stats.packet == 0);
     CHECK(replay.stats.framing == 32);
     CHECK(replay.stats.unknown == 56);
+}
+#endif
+
+#ifdef DACOVIEWER_CODEC
+TEST_CASE("failed decoder step still delivers earlier verified bytes")
+{
+    // One whole-file step drains the first verified frame, then finds a
+    // malformed END in the same call. No later drain is permitted.
+    auto data = example();
+    data.back() = Byte{ 1 };
+    Limits limits;
+    limits.frame = 4;
+    limits.page = 65536;
+    limits.quota = 128;
+    auto result = inspect(data, limits);
+    REQUIRE(result.status == Status::Invalid);
+    CHECK(result.delivered == 4);
+    CHECK(result.verified == 4);
+    CHECK(result.preview == Bytes(4, Byte{ 65 }));
+    CHECK(result.stats.plain.count == 4);
 }
 #endif
