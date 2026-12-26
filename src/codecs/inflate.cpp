@@ -100,7 +100,10 @@ void inflate(Source &source, Analysis &a, const Limits &limits, StopToken stop)
     if (auto error = reset.error_if())
         return codecError(a, *error);
     Translator translator;
+    // The browser yields only between steps, never inside an observer.
+#ifndef __EMSCRIPTEN__
     collector->stop = stop;
+#endif
     collector->remaining = std::min(limits.records, limits.metadata / (sizeof(Node) + 160));
     drive(source, a, limits, stop, *codec,
           [&](auto input, bool final, auto output, unsigned quota) {

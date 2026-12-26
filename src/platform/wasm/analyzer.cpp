@@ -32,6 +32,15 @@ private:
 };
 // clang-format on
 Offset detail = 0;
+double nextYield = 0;
+bool cancelled()
+{
+    if (emscripten_get_now() >= nextYield) {
+        emscripten_sleep(0);
+        nextYield = emscripten_get_now() + 12;
+    }
+    return EM_ASM_INT({ return Module.cancelled ? 1 : 0; }) != 0;
+}
 
 std::unique_ptr<Analysis> current;
 std::unique_ptr<Source> input;
@@ -48,7 +57,8 @@ EMSCRIPTEN_KEEPALIVE int inspect(unsigned format)
     limits.preview = 256 << 10;
     limits.records = 4096;
     limits.metadata = 2 << 20;
-    current = std::make_unique<Analysis>(analyze(*input, Format(format), limits));
+    current = std::make_unique<Analysis>(
+            analyze(*input, Format(format), limits, StopToken{ cancelled }));
     return int(current->status);
 }
 EMSCRIPTEN_KEEPALIVE int openLocal(double size, unsigned format, double at)

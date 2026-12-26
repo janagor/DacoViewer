@@ -23,34 +23,82 @@ function page(file, id, offset) {
     const bytes = new Uint8Array(new FileReaderSync().readAsArrayBuffer(file.slice(offset,offset+65536)));
     send(id,5,bytes,offset);
 }
+let running = false;
+let pending = null;
+
+async function drain(module) {
+    if (running) return;
+    running = true;
+    try {
+        while (pending) {
+            const job = pending;
+            pending = null;
+            module.cancelled = false;
+            module.file = job.file;
+            nextPacket = -1;
+            page(module.file,job.id,0);
+            const status = await module.ccall("openLocal", "number", ["number","number","number"],
+                [job.file.size, job.format, job.detail || 0], {async:true});
+            if (generation !== job.id || module.cancelled) continue;
+            if (status < 0) throw new Error("Worker rejected input");
+            nextPacket = 0;
+            advance(module,job.id);
+        }
+    } catch (error) {
+        postMessage({type:"error",version:protocol,id:generation});
+    } finally {
+        running=false;
+        if(!generation){
+            module._closeLocal();
+            module.file=null;
+        }
+    }
+}
+
 onmessage = async ({ data }) => {
-    if (data.version !== protocol || typeof data.id !== "string")
+    if (data.version !== protocol || typeof data.id !== "string" || data.id.length > 20)
         return;
     const module = await ready;
     const reply = message => postMessage({ ...message, version: protocol, id: data.id });
-    if (data.type === "cancel") { generation=""; module.file = null; module._closeLocal(); return; }
-    if (data.type === "credit") advance(module,data.id);
-    if (data.type === "page" && module.file) page(module.file,data.id,data.offset);
+    if (data.type === "cancel" && generation === data.id) {
+        generation="";
+        pending=null;
+        module.cancelled=true;
+        if(!running){
+            module.file=null;
+            module._closeLocal();
+        }
+        return;
+    }
+    if (data.type === "credit" && !running) advance(module,data.id);
+    if (data.type === "page" && module.file && !pending) {
+        try { page(module.file,data.id,data.offset); }
+        catch (error) { reply({type:"error"}); }
+    }
     if (data.type === "open") {
-        if (!(data.file instanceof File) || !Number.isSafeInteger(data.file.size) || typeof FileReaderSync !== "function") {
-            reply({type:"error"}); return;
+        if (!(data.file instanceof File) || !Number.isSafeInteger(data.file.size) ||
+            typeof FileReaderSync !== "function" || !data.id) {
+            reply({type:"error"});
+            return;
         }
         generation=data.id;
-        module.file=data.file;
-        page(module.file,generation,0);
-        const status = module._openLocal(data.file.size, data.format, data.detail || 0);
-        if (status < 0) { reply({type:"error"});return; }
-        nextPacket=0;
-        advance(module,generation);
+        module.cancelled=true;
+        pending=data;
+        await drain(module);
     }
-    if (data.type === "fixture" && data.bytes instanceof Uint8Array && data.bytes.length <= 65536) {
+    if (!running && data.type === "fixture" && data.bytes instanceof Uint8Array && data.bytes.length <= 65536) {
+        running=true;
         const ptr = module._malloc(Math.max(1, data.bytes.length));
         try {
+            module.cancelled=false;
             module.HEAPU8.set(data.bytes, ptr);
-            const status = module._fixture(ptr, data.bytes.length, data.format);
-            reply({ type: "result", status, delivered: module._delivered(), verified: module._verified() });
+            const status=await module.ccall("fixture","number",["number","number","number"],
+                [ptr,data.bytes.length,data.format],{async:true});
+            reply({ type:"result", status, delivered:module._delivered(), verified:module._verified() });
         } finally {
             module._free(ptr);
+            running=false;
+            if(pending)await drain(module);
         }
     }
 };
