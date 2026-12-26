@@ -1,0 +1,74 @@
+#ifndef DACOVIEWER_CONTROLLER_H
+#define DACOVIEWER_CONTROLLER_H
+#include "models.h"
+#include <QTimer>
+#include <QUrl>
+
+namespace dacoviewer {
+class Controller : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(QAbstractItemModel *structure READ structure CONSTANT)
+    Q_PROPERTY(QAbstractItemModel *input READ input CONSTANT)
+    Q_PROPERTY(QAbstractItemModel *output READ output CONSTANT)
+    Q_PROPERTY(QString summary READ summary NOTIFY changed)
+    Q_PROPERTY(QString detail READ detail NOTIFY selected)
+    Q_PROPERTY(QString selectedId READ selectedId NOTIFY selected)
+    Q_PROPERTY(QStringList alternatives READ alternatives NOTIFY selected)
+    Q_PROPERTY(bool busy READ busy NOTIFY changed)
+    Q_PROPERTY(bool failed READ failed NOTIFY changed)
+    Q_PROPERTY(QString name READ name NOTIFY changed)
+public:
+    Controller();
+    QAbstractItemModel *structure() { return &m_tree; }
+    QAbstractItemModel *input() { return &m_input; }
+    QAbstractItemModel *output() { return &m_output; }
+    QString name() const { return m_path.fileName(); }
+    QString summary() const;
+    QString detail() const;
+    QString selectedId() const { return m_selected ? QString::number(m_selected->id) : QString(); }
+    QStringList alternatives() const { return m_alternatives; }
+    bool busy() const { return m_busy; }
+    bool failed() const;
+    Q_INVOKABLE void open(QUrl path, int mode = 0);
+    Q_INVOKABLE void reopen(int mode = 0)
+    {
+        if (!m_path.isEmpty())
+            open(m_path, mode);
+    }
+    Q_INVOKABLE void cancel();
+    Q_INVOKABLE void choose(QString id);
+    Q_INVOKABLE void hit(bool decoded, int row, int column, int bit = -1);
+    Q_INVOKABLE void seek(QString offset);
+    Q_INVOKABLE QModelIndex treeIndex() const { return m_tree.locate(selectedId()); }
+signals:
+    void changed();
+    void selected();
+    void scroll(int inputRow, int outputRow);
+
+private:
+    void poll();
+    void clear();
+    void buildIndex();
+    struct Entry
+    {
+        Range range;
+        Offset maxEnd;
+        const Node *node;
+    };
+    using Index = std::vector<Entry>;
+    Index m_wire, m_plain;
+    QStringList m_alternatives;
+    QUrl m_path;
+    Worker m_worker;
+    QTimer m_timer;
+    Structure m_tree;
+    ByteRows m_input, m_output{ true };
+    Offset m_generation = 0;
+    Snapshot m_snapshot;
+    const Node *m_selected = nullptr;
+    bool m_busy = false;
+    QString m_message;
+};
+} // namespace dacoviewer
+#endif

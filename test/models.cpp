@@ -1,3 +1,6 @@
+#include "controller.h"
+#include <QFile>
+#include <QFileInfo>
 #include "models.h"
 #include <QAbstractItemModelTester>
 #include <QSignalSpy>
@@ -32,5 +35,30 @@ int main(int argc, char **argv)
         return 4;
     tree.reset({ });
     input.reset(3, 0);
+    Controller controller;
+    auto path = QStringLiteral("controller-test.drl");
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return 5;
+    file.write(QByteArray::fromHex(
+            "44524c3100000000010400000002000000f1080d9b8141ff000000000000000000000000"));
+    file.close();
+    controller.open(QUrl::fromLocalFile(QFileInfo(file).absoluteFilePath()));
+    QSignalSpy change(&controller, &Controller::changed);
+    while (controller.busy())
+        if (!change.wait(3000))
+            return 6;
+    controller.hit(false, 2, 5);
+    if (!controller.detail().contains("Repeat"))
+        return 7;
+    controller.hit(false, 0, 1);
+    if (!controller.detail().contains("Signature"))
+        return 8;
+    if (controller.output()->rowCount()) {
+        controller.hit(true, 0, 2);
+        if (!controller.detail().contains("Verified"))
+            return 9;
+    }
+    file.remove();
     return 0;
 }

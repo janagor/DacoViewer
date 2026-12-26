@@ -1,0 +1,205 @@
+#include "controller.h"
+#include <QFileInfo>
+#include <algorithm>
+namespace dacoviewer {
+Controller::Controller()
+{
+    connect(&m_input, &ByteRows::missing, this, [this](quint64 generation, quint64 at) {
+        if (generation == m_generation)
+            m_worker.page(generation, at);
+    });
+    connect(&m_timer, &QTimer::timeout, this, &Controller::poll);
+    m_timer.start(15);
+}
+void Controller::clear()
+{
+    ++m_generation;
+    m_busy = false;
+    m_input.reset(m_generation, 0);
+    m_output.reset(m_generation, 0);
+    m_tree.reset({ });
+    m_selected = nullptr;
+    m_wire.clear();
+    m_plain.clear();
+    m_alternatives.clear();
+    m_snapshot.reset();
+    emit selected();
+}
+void Controller::open(QUrl path, int mode)
+{
+    clear();
+    m_path = path;
+    m_busy = path.isLocalFile();
+    m_message = m_busy ? "Reading local file…" : "Select a local file";
+    if (m_busy)
+        m_worker.open(
+                { m_generation, QFileInfo(path.toLocalFile()).filesystemFilePath(), Format(mode) });
+    else
+        m_worker.cancel();
+    emit changed();
+}
+void Controller::cancel()
+{
+    m_worker.cancel();
+    clear();
+    m_message = "Cancelled";
+    emit changed();
+}
+void Controller::poll()
+{
+    while (auto reply = m_worker.poll()) {
+        if (auto *page = std::get_if<PageReply>(&*reply)) {
+            if (page->generation != m_generation)
+                continue;
+            if (m_busy && !m_input.rowCount()) {
+                m_input.reset(m_generation, page->data.size());
+                m_message = "Analyzing…";
+                emit changed();
+            }
+            m_input.accept(std::move(*page));
+            continue;
+        }
+        auto snapshot = std::get<Snapshot>(*reply);
+        if (snapshot->generation != m_generation)
+            continue;
+        m_input.reset(m_generation, snapshot->size);
+        m_output.reset(m_generation, snapshot->preview.size(), snapshot);
+        m_tree.reset(snapshot);
+        m_selected = nullptr;
+        m_alternatives.clear();
+        m_snapshot = snapshot;
+        m_busy = false;
+        buildIndex();
+        emit selected();
+        emit changed();
+    }
+}
+void Controller::buildIndex()
+{
+    m_wire.clear();
+    m_plain.clear();
+    for (auto &node : m_snapshot->nodes) {
+        if (node.bits.length())
+            m_wire.push_back({ node.bits, 0, &node });
+        if (node.output.length())
+            m_plain.push_back({ node.output, 0, &node });
+    }
+    for (auto *index : { &m_wire, &m_plain }) {
+        std::ranges::sort(*index, { }, [](auto &entry) { return entry.range.begin; });
+        Offset end = 0;
+        for (auto &entry : *index)
+            entry.maxEnd = end = std::max(end, entry.range.end);
+    }
+}
+void Controller::hit(bool decoded, int row, int column, int bit)
+{
+    const auto &model = decoded ? m_output : m_input;
+    if (row < 0 || row >= model.rowCount() || column < 0 || column >= 8 || bit > 7)
+        return;
+    auto at = model.offset(row, column);
+    auto &index = decoded ? m_plain : m_wire;
+    Range query = decoded ? Range{ at, at + 1 } : Range{ at * 8, at * 8 + 8 };
+    auto it =
+            std::ranges::lower_bound(index, query.end, { }, [](auto &e) { return e.range.begin; });
+    std::vector<const Node *> hits;
+    while (it != index.begin() && (--it)->maxEnd > query.begin) {
+        if (it->range.end <= query.begin)
+            continue;
+        if (!decoded && bit >= 0
+            && !it->range.contains(query.begin
+                                   + unsigned(it->node->order == Order::Lsb ? bit : 7 - bit)))
+            continue;
+        hits.push_back(it->node);
+    }
+    std::ranges::sort(hits, [decoded](auto *a, auto *b) {
+        auto rank = [decoded](const Node *n) {
+            return std::tuple(n->kind == Kind::Scope,
+                              decoded ? n->output.length() : n->bits.length(), n->id);
+        };
+        return rank(a) < rank(b);
+    });
+    m_alternatives.clear();
+    for (auto *node : hits)
+        m_alternatives.append(QString::number(node->id));
+    choose(m_alternatives.value(0));
+}
+void Controller::choose(QString id)
+{
+    auto key = id.toULongLong();
+    auto node = m_snapshot && key && key <= m_snapshot->nodes.size() ? &m_snapshot->nodes[key - 1]
+                                                                     : nullptr;
+    if (!m_alternatives.contains(id))
+        m_alternatives.clear();
+    if (node == m_selected) {
+        emit selected();
+        return;
+    }
+    m_selected = node;
+    m_input.select(node);
+    m_output.select(node);
+    emit selected();
+    if (node)
+        emit scroll(m_input.reveal(node->bits.begin / 8),
+                    node->output.length() ? m_output.reveal(node->output.begin) : -1);
+}
+void Controller::seek(QString offset)
+{
+    bool ok = false;
+    auto at = offset.toULongLong(&ok, 0);
+    if (ok)
+        emit scroll(m_input.reveal(at), -1);
+}
+bool Controller::failed() const
+{
+    return m_snapshot && m_snapshot->status != Status::Structure
+            && m_snapshot->status != Status::Complete;
+}
+QString Controller::summary() const
+{
+    if (!m_snapshot)
+        return m_message;
+    const auto &a = *m_snapshot;
+    QString format;
+    for (auto &entry : formats())
+        if (entry.format == a.format)
+            format = QString::fromUtf8(entry.name.data(), qsizetype(entry.name.size()));
+    QString state = a.status == Status::Structure ? "Structure only · unchecked"
+            : a.status == Status::Complete        ? "Complete"
+                                                  : QString::fromStdString(a.diagnostic);
+    if (a.errorBit)
+        state += " at bit " + QString::number(*a.errorBit);
+    auto text = QString("%1   ·   %2 bytes   ·   %3   ·   %4 delivered / %5 verified")
+                        .arg(format)
+                        .arg(a.size)
+                        .arg(state)
+                        .arg(a.delivered)
+                        .arg(a.verified);
+    if (a.preview.size() < a.delivered)
+        text += "   ·   Preview capped";
+    if (a.omitted)
+        text += QString("   ·   %1 records omitted").arg(a.omitted);
+    return text;
+}
+QString Controller::detail() const
+{
+    if (!m_selected)
+        return "Select a field or byte to inspect its location.";
+    auto &n = *m_selected;
+    QString text = QString("%1   ·   value %2\nInput bits [%3, %4)   ·   %5 bits")
+                           .arg(QString::fromUtf8(n.label.data(), qsizetype(n.label.size())))
+                           .arg(n.value)
+                           .arg(n.bits.begin)
+                           .arg(n.bits.end)
+                           .arg(n.bits.length());
+    if (n.output.length())
+        text += QString("\nOutput [%1, %2)   ·   %3")
+                        .arg(n.output.begin)
+                        .arg(n.output.end)
+                        .arg(n.verified                            ? "Verified"
+                                     : n.mapping == Mapping::Exact ? "Exact · unchecked"
+                                                                   : "Proposed");
+    else
+        text += "\nNo linked output";
+    return text;
+}
+} // namespace dacoviewer
