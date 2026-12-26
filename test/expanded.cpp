@@ -117,3 +117,42 @@ TEST_CASE("Concatenation and skippable metadata do not change output checks")
         CHECK(analyze(damaged).status != Status::Complete);
     }
 }
+TEST_CASE("FLAC preserves signed PCM and distinguishes frame CRC and stream MD5")
+{
+    auto wire = vectorBytes("sample.flac");
+    Memory input(wire);
+    auto a = analyze(input);
+    REQUIRE(a.status == Status::Complete);
+    CHECK(a.preview
+          == Bytes{ Byte{ 0 }, Byte{ 128 }, Byte{ 0 }, Byte{ 0 }, Byte{ 255 }, Byte{ 127 },
+                    Byte{ 1 }, Byte{ 0 } });
+    CHECK(a.description.find("MD5 absent") != std::string::npos);
+    CHECK(!a.thumbnail.empty());
+    wire[26] ^= Byte{ 1 };
+    Memory invalidDigest(wire);
+    CHECK(analyze(invalidDigest).status == Status::Integrity);
+    wire[26] ^= Byte{ 1 };
+    wire.back() ^= Byte{ 1 };
+    Memory corrupt(wire);
+    CHECK(analyze(corrupt).status == Status::Integrity);
+}
+TEST_CASE("Solid 7z verifies the selected member without reporting exact file spans")
+{
+    auto wire = vectorBytes("sample.7z");
+    Memory input(wire);
+    Limits limits;
+    limits.unit = 2;
+    auto a = analyze(input, Format::Auto, limits);
+    REQUIRE(a.status == Status::Complete);
+    CHECK(a.preview == Bytes{ Byte{ 'A' }, Byte{ 'B' }, Byte{ 'C' }, Byte{ 'D' } });
+    CHECK(a.verified == 4);
+    CHECK(std::ranges::any_of(a.nodes, [](auto &n) {
+        return n.kind == Kind::Unit && n.value == 2 && n.mapping == Mapping::Enclosing
+                && n.text.find("solid") != std::string::npos;
+    }));
+    limits.output = 5;
+    CHECK(analyze(input, Format::Auto, limits).status == Status::Limit);
+    wire[8] ^= Byte{ 1 };
+    Memory corrupt(wire);
+    CHECK(analyze(corrupt).status == Status::Integrity);
+}

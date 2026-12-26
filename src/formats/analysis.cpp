@@ -6,6 +6,8 @@ namespace dacoviewer {
 void scanDrl(Source &, Analysis &, const Limits &, StopToken);
 void summarize(Source &, Analysis &, const Limits &, StopToken);
 #ifdef DACOVIEWER_CODEC
+void inspectFlac(Source &, Analysis &, const Limits &, StopToken);
+void inspectSeven(Source &, Analysis &, const Limits &, StopToken);
 void inspectStream(Source &, Analysis &, const Limits &, StopToken);
 void inspectImage(Source &, Analysis &, const Limits &, StopToken);
 void inspectArchive(Source &, Analysis &, const Limits &, StopToken);
@@ -195,6 +197,9 @@ std::span<const Descriptor> formats()
         { Format::Xz, "XZ", [](Prefix p) { return starts(p, std::string_view("\3757zXZ\0", 6)); },
           inspectStream },
         { Format::Brotli, "Brotli", manual, inspectStream },
+        { Format::Flac, "FLAC", [](Prefix p) { return starts(p, "fLaC"); }, inspectFlac },
+        { Format::SevenZip, "7z", [](Prefix p) { return starts(p, "7z\274\257\047\034"); },
+          inspectSeven },
 #endif
         { Format::Raw, "Raw", [](std::span<const Byte>) { return true; }, raw }
     };

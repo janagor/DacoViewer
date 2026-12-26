@@ -25,6 +25,8 @@ constexpr Example examples[] = {
     { "raw2", Format::Lzma2, 0, 4, Format::Lzma2 },
     { "sample.xz", Format::Xz, 0, 4 },
     { "sample.br", Format::Brotli, 0, 4, Format::Brotli },
+    { "sample.flac", Format::Flac, 0, 8 },
+    { "sample.7z", Format::SevenZip, 2, 4 },
 };
 inline Bytes vectorBytes(std::string_view name)
 {
