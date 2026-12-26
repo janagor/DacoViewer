@@ -10,4 +10,5 @@ CheckOptions:
   readability-identifier-naming.FunctionCase: camelBack
   readability-identifier-naming.VariableCase: camelBack
   readability-identifier-naming.MemberCase: camelBack
-  readability-identifier-naming.MemberPrefix: m_
+  readability-identifier-naming.PrivateMemberCase: camelBack
+  readability-identifier-naming.PrivateMemberPrefix: m_
