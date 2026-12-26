@@ -1,0 +1,108 @@
+#include "worker.h"
+#include <utility>
+#include <algorithm>
+namespace dacoviewer {
+Worker::Worker() : m_thread([this](std::stop_token stop) { run(stop); }) { }
+Worker::~Worker()
+{
+    m_thread.request_stop();
+    cancel();
+}
+void Worker::cancel()
+{
+    std::lock_guard lock(m_mutex);
+    m_stop.request_stop();
+    m_job.reset();
+    m_requests.clear();
+    m_results.clear();
+    m_wake.notify_all();
+}
+void Worker::open(Job job)
+{
+    cancel();
+    std::lock_guard lock(m_mutex);
+    m_stop = std::stop_source();
+    m_job = std::move(job);
+    m_wake.notify_all();
+}
+bool Worker::page(Offset generation, Offset offset)
+{
+    std::lock_guard lock(m_mutex);
+    if (m_stop.stop_requested() || m_requests.size() >= 4)
+        return false;
+    m_requests.emplace_back(generation, offset);
+    m_wake.notify_all();
+    return true;
+}
+std::optional<Reply> Worker::poll()
+{
+    std::lock_guard lock(m_mutex);
+    if (m_results.empty())
+        return { };
+    auto reply = std::move(m_results.front());
+    m_results.pop_front();
+    m_wake.notify_all();
+    return reply;
+}
+bool Worker::publish(Reply reply, std::stop_token stop)
+{
+    std::unique_lock lock(m_mutex);
+    m_wake.wait(lock, stop, [this] { return m_results.size() < 4; });
+    if (stop.stop_requested())
+        return false;
+    m_results.push_back(std::move(reply));
+    return true;
+}
+void Worker::run(std::stop_token shutdown)
+{
+    std::unique_ptr<Source> source;
+    Offset generation = 0;
+    while (!shutdown.stop_requested()) {
+        std::unique_lock lock(m_mutex);
+        m_wake.wait(lock, shutdown, [this] { return m_job || !m_requests.empty(); });
+        if (shutdown.stop_requested())
+            return;
+        auto stop = m_stop.get_token();
+        auto job = std::exchange(m_job, { });
+        std::pair<Offset, Offset> request{ };
+        if (!job) {
+            request = m_requests.front();
+            m_requests.pop_front();
+        }
+        lock.unlock();
+        try {
+            if (job) {
+                generation = job->generation;
+                source = openFile(job->path);
+                if (!source) {
+                    auto error = std::make_shared<Analysis>();
+                    error->generation = generation;
+                    error->fail(Status::Io, "Cannot open file");
+                    publish(error, stop);
+                    continue;
+                }
+            }
+            if (!source || (!job && request.first != generation))
+                continue;
+            auto at = request.second;
+            if (at > source->size())
+                continue;
+            Bytes data(size_t(std::min<Offset>(source->size() - at, 65536)));
+            if (source->read(at, data).status != ReadStatus::Ready)
+                throw std::runtime_error("File changed or read failed");
+            if (!publish(PageReply{ generation, at, std::move(data) }, stop))
+                continue;
+            if (job) {
+                auto analysis = analyze(*source, job->format, job->limits, stop, generation);
+                publish(std::make_shared<const Analysis>(std::move(analysis)), stop);
+            }
+        } catch (const std::exception &error) {
+            auto result = std::make_shared<Analysis>();
+            result->generation = generation;
+            result->fail(Status::Io, error.what());
+            publish(result, stop);
+            source.reset();
+        }
+    }
+}
+} // namespace dacoviewer

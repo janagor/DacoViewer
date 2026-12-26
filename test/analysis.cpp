@@ -149,3 +149,36 @@ TEST_CASE("verified packet links require matching structural and decoder counts"
     CHECK(mismatch.status == Status::Internal);
 }
 #endif
+
+#include "worker.h"
+#include <fstream>
+TEST_CASE("rapid reopen revokes stale results and wakes blocked publishers")
+{
+    using namespace std::chrono_literals;
+    auto path = "worker-test.drl";
+    auto data = example();
+    std::ofstream(path, std::ios::binary)
+            .write(reinterpret_cast<const char *>(data.data()), std::streamsize(data.size()));
+    {
+        Worker worker;
+        for (unsigned i = 1; i < 30; ++i)
+            worker.open({ i, path });
+        Snapshot snapshot;
+        for (unsigned i = 0; i < 500 && !snapshot; ++i) {
+            if (auto reply = worker.poll()) {
+                if (auto *result = std::get_if<Snapshot>(&*reply))
+                    snapshot = *result;
+                else
+                    CHECK(std::get<PageReply>(*reply).generation == 29);
+            }
+            std::this_thread::sleep_for(2ms);
+        }
+        REQUIRE(snapshot);
+        CHECK(snapshot->generation == 29);
+        for (unsigned i = 0; i < 10; ++i) {
+            worker.page(29, 0);
+            std::this_thread::sleep_for(2ms);
+        }
+    }
+    std::filesystem::remove(path);
+}
