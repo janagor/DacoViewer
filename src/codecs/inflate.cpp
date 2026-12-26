@@ -134,3 +134,10 @@ void decodeDeflate(Source &s, Analysis &a, const Limits &l, std::stop_token stop
     inflate<dacoexec::deflate::decoder>(s, a, l, stop);
 }
 } // namespace dacoviewer
+namespace dacoviewer {
+void decodeZlib(Source &s, Analysis &a, const Limits &l, std::stop_token stop)
+{
+    static_assert(dacoexec::zlib::decoder_revision == 1);
+    inflate<dacoexec::zlib::decoder>(s, a, l, stop);
+}
+} // namespace dacoviewer

@@ -292,3 +292,73 @@ TEST_CASE("zlib hints and manual override")
     CHECK(analyze(shortHeader).format == Format::Raw);
     CHECK(analyze(shortHeader, Format::Deflate).format == Format::Deflate);
 }
+#ifdef DACOVIEWER_CODEC
+namespace {
+Bytes wrapped()
+{
+    return bytes({ 0x78, 0x9c, 0x72, 4, 0x0c, 8, 0, 2, 0x8e, 1, 5 });
+}
+} // namespace
+TEST_CASE("zlib checksum and raw DEFLATE expansion caps")
+{
+    auto data = wrapped();
+    Memory source(data);
+    Limits limits;
+    limits.page = 1;
+    limits.output = 4;
+    auto valid = analyze(source, Format::Auto, limits);
+    REQUIRE(valid.status == Status::Complete);
+    CHECK(valid.verified == 4);
+    CHECK(valid.preview == bytes({ 65, 65, 65, 65 }));
+    limits.output = 3;
+    auto capped = analyze(source, Format::Auto, limits);
+    CHECK(capped.status == Status::Limit);
+    CHECK(capped.delivered == 1);
+    limits.output = 4;
+    data.back() ^= Byte{ 1 };
+    Memory bad(data);
+    auto failed = analyze(bad, Format::Auto, limits);
+    CHECK(failed.status == Status::Integrity);
+    CHECK(failed.delivered == 4);
+    CHECK(failed.verified == 0);
+    data = wrapped();
+    data.push_back(Byte{ 0 });
+    Memory extra(data);
+    CHECK(analyze(extra).status == Status::Invalid);
+    Memory empty(bytes({ 0x78, 0x9c, 3, 0, 0, 0, 0, 1 }));
+    CHECK(analyze(empty).status == Status::Complete);
+    Memory invalid(bytes({ 7 }));
+    CHECK(analyze(invalid, Format::Deflate).status == Status::Invalid);
+    Memory stored(bytes({ 1, 1, 0, 254, 255, 42 }));
+    CHECK(analyze(stored, Format::Deflate).preview == bytes({ 42 }));
+}
+#endif
+#ifdef DACOVIEWER_CODEC
+TEST_CASE("dynamic table widths survive callbacks")
+{
+    // Generated with Python zlib.compress(b"mixed abc " * 10000).
+    Memory source(bytes(
+            { 120, 156, 237, 198, 161, 1,   0,   32,  8,   0,   176, 87,  120, 77,  209, 96,  160,
+              115, 62,  111, 24,  182, 180, 122, 125, 79,  172, 157, 81,  102, 102, 102, 102, 102,
+              102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102,
+              102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102,
+              102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102,
+              102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102,
+              102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102,
+              102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102,
+              102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102,
+              102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102,
+              102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102,
+              102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102,
+              102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102, 102,
+              102, 246, 217, 6,   81,  35,  74,  201 }));
+    auto result = analyze(source);
+    CHECK(result.status == Status::Complete);
+    CHECK(result.verified == 100000);
+    bool widths = false;
+    for (auto &node : result.nodes)
+        if (node.kind == Kind::Table && !node.widths.empty())
+            widths = true;
+    CHECK(widths);
+}
+#endif

@@ -6,6 +6,8 @@ namespace dacoviewer {
 void scanDrl(Source &, Analysis &, const Limits &, std::stop_token);
 #ifdef DACOVIEWER_CODEC
 void decodeDrl(Source &, Analysis &, const Limits &, std::stop_token);
+void decodeZlib(Source &, Analysis &, const Limits &, std::stop_token);
+void decodeDeflate(Source &, Analysis &, const Limits &, std::stop_token);
 void reconcile(Analysis &a)
 {
     if (a.status == Status::Complete
@@ -66,7 +68,8 @@ bool zlibHeader(std::span<const Byte> bytes)
     auto cmf = std::to_integer<unsigned>(bytes[0]), flags = std::to_integer<unsigned>(bytes[1]);
     return (cmf & 15) == 8 && cmf < 128 && (cmf * 256 + flags) % 31 == 0;
 }
-void inspectZlib(Source &source, Analysis &a, const Limits &limits, std::stop_token)
+void inspectZlib(Source &source, Analysis &a, const Limits &limits,
+                 [[maybe_unused]] std::stop_token stop)
 {
     Byte header[2]{ };
     if (source.size() < 2)
@@ -81,6 +84,9 @@ void inspectZlib(Source &source, Analysis &a, const Limits &limits, std::stop_to
         return a.fail(Status::Invalid, "Invalid zlib header", 0);
     if (flags & 32)
         return a.fail(Status::Unsupported, "Preset dictionary required", 13);
+#ifdef DACOVIEWER_CODEC
+    decodeZlib(source, a, limits, stop);
+#endif
 }
 bool drl(std::span<const Byte> bytes)
 {
@@ -96,7 +102,11 @@ std::span<const Descriptor> formats()
     static constexpr Descriptor descriptors[] = {
         { Format::Drl, "DRL1", drl, inspectDrl },
         { Format::Zlib, "zlib", zlibHeader, inspectZlib },
+#ifdef DACOVIEWER_CODEC
+        { Format::Deflate, "DEFLATE", [](std::span<const Byte>) { return false; }, decodeDeflate },
+#else
         { Format::Deflate, "DEFLATE", [](std::span<const Byte>) { return false; }, nullptr },
+#endif
         { Format::Raw, "Raw", [](std::span<const Byte>) { return true; }, raw }
     };
     return descriptors;
