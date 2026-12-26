@@ -36,7 +36,7 @@ int main(int argc, char **argv)
     tree.reset({ });
     input.reset(3, 0);
     Controller controller;
-    auto path = QStringLiteral("controller-test.drl");
+    auto path = QStringLiteral("controller-測試.drl");
     QFile file(path);
     if (!file.open(QIODevice::WriteOnly))
         return 5;
@@ -59,6 +59,26 @@ int main(int argc, char **argv)
         if (!controller.detail().contains("Verified"))
             return 9;
     }
+    if (!file.open(QIODevice::WriteOnly) || !file.resize(1LL << 33))
+        return 10;
+    file.close();
+    controller.reopen();
+    while (controller.busy())
+        if (!change.wait(3000))
+            return 11;
+    controller.seek("8589934591");
+    if (!controller.summary().contains("Raw"))
+        return 12;
+    if (!file.open(QIODevice::WriteOnly))
+        return 13;
+    file.write("DRL1");
+    file.close();
+    controller.reopen();
+    while (controller.busy())
+        if (!change.wait(3000))
+            return 14;
+    if (!controller.failed())
+        return 15;
     file.remove();
     return 0;
 }

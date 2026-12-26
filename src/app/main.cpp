@@ -1,3 +1,4 @@
+#include "controller.h"
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
@@ -11,6 +12,11 @@ int main(int argc, char **argv)
     if (engine.rootObjects().size() != 1
         || !qobject_cast<QQuickWindow *>(engine.rootObjects().first()))
         return 1;
+    auto *session = engine.rootObjects().first()->findChild<dacoviewer::Controller *>("session");
+    if (!session)
+        return 2;
+    if (argc > 1 && !app.arguments().at(1).startsWith("--"))
+        session->open(QUrl::fromLocalFile(app.arguments().at(1)));
     if (app.arguments().contains("--smoke"))
         QTimer::singleShot(100, &app, &QCoreApplication::quit);
     return app.exec();
