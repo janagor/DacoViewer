@@ -29,7 +29,7 @@ ApplicationWindow {
         title: "New encoding experiment · dacoexec 17f8785"
         modal: true
         width: 720
-        height: 320
+        height: 410
         anchors.centerIn: parent
         standardButtons: Dialog.Close
         ColumnLayout {
@@ -38,7 +38,7 @@ ApplicationWindow {
                 text: "Encode the same local source (up to 1 MiB) and verify each round trip."
             }
             Button {
-                text: "Run comparison"
+                text: "Compare 4 KiB and 32 KiB blocks"
                 enabled: session.canCompare
                 onClicked: session.compare()
             }

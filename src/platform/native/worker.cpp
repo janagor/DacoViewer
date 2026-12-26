@@ -101,11 +101,12 @@ void Worker::run(std::stop_token shutdown)
                 if (source->read(0, original).status != ReadStatus::Ready)
                     throw std::runtime_error("Comparison read failed");
                 Memory input(std::move(original));
-                for (auto format : { Format::Drl, Format::Zlib }) {
-                    if (stop.stop_requested())
-                        break;
-                    report.candidates.push_back(encode(input, format, 32768, stop));
-                }
+                for (auto block : { 4096u, 32768u })
+                    for (auto format : { Format::Drl, Format::Zlib }) {
+                        if (stop.stop_requested())
+                            break;
+                        report.candidates.push_back(encode(input, format, block, stop));
+                    }
                 if (!source->valid())
                     throw std::runtime_error("Comparison source changed");
                 publish(std::move(report), stop);

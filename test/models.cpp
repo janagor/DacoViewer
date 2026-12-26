@@ -55,7 +55,7 @@ int main(int argc, char **argv)
         while (controller.busy())
             if (!change.wait(3000))
                 return 18;
-        if (controller.experiments().size() != 2)
+        if (controller.experiments().size() != 4)
             return 19;
     }
     controller.packet(0);

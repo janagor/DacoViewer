@@ -507,6 +507,7 @@ TEST_CASE("native encoders verify bounded round trips")
             Memory source(data);
             auto candidate = encode(source, format, 256);
             REQUIRE(candidate.status == Status::Complete);
+            CHECK(candidate.wire == encode(source, format, 256).wire);
             CHECK(!candidate.wire.empty());
             auto tiny = encode(source, format, 256, { }, 2);
             CHECK(tiny.status != Status::Complete);
