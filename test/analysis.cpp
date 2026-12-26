@@ -55,3 +55,32 @@ TEST_CASE("DRL1 frame envelope")
     data.push_back(Byte{ });
     CHECK(inspect(data).status == Status::Invalid);
 }
+
+TEST_CASE("packet bounds and independent detail limit")
+{
+    for (unsigned code : { 0u, 127u, 128u, 255u }) {
+        auto data = example();
+        unsigned length = code < 128 ? code + 1 : code - 125;
+        data[21] = Byte(code);
+        data[9] = Byte(length);
+        if (code < 128) {
+            data.insert(data.begin() + 23, code, Byte{ 65 });
+            data[13] = Byte(length + 1);
+        }
+        auto result = inspect(data);
+        CHECK(result.expected == length);
+        CHECK(result.nodes.at(7).output == Range{ 0, length });
+        Limits limits;
+        limits.records = 1;
+        auto tiny = inspect(data, limits);
+        CHECK(tiny.expected == length);
+        CHECK(tiny.omitted > 0);
+        data[9] = Byte(length + 1);
+        CHECK(inspect(data).status == Status::Invalid);
+        data[9] = Byte(length - 1);
+        CHECK(inspect(data).status == Status::Invalid);
+    }
+    auto data = example();
+    data[21] = Byte{ 1 };
+    CHECK(inspect(data).status == Status::Invalid);
+}

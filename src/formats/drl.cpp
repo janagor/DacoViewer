@@ -111,6 +111,47 @@ void scanDrl(Source &source, Analysis &result, const Limits &limits, std::stop_t
             return result.fail(Status::Limit, "Frame or output budget reached", pos * 8 + 8);
         if (!reader.covers(body, payload))
             return;
+        auto cursor = body;
+        auto produced = result.expected;
+        const auto end = body + payload;
+        if (!tag) {
+            result.add({ 0,
+                         frame,
+                         Kind::Packet,
+                         "RAW",
+                         { body * 8, end * 8 },
+                         plain,
+                         { produced, produced + plain },
+                         Order::Msb,
+                         Mapping::Enclosing },
+                       limits);
+        } else {
+            while (cursor < end) {
+                Byte control{ };
+                if (!reader.take(cursor, { &control, 1 }))
+                    return;
+                auto code = std::to_integer<unsigned>(control);
+                auto literal = code < 128;
+                auto length = literal ? code + 1 : code - 125;
+                auto wire = literal ? length + 1 : 2;
+                if (wire > end - cursor || length > result.expected + plain - produced)
+                    return result.fail(Status::Invalid, "Packet exceeds frame", cursor * 8);
+                result.add({ 0,
+                             frame,
+                             Kind::Packet,
+                             literal ? "Literal" : "Repeat",
+                             { cursor * 8, (cursor + wire) * 8 },
+                             code,
+                             { produced, produced + length },
+                             Order::Msb,
+                             Mapping::Enclosing },
+                           limits);
+                produced += length;
+                cursor += wire;
+            }
+            if (produced != result.expected + plain)
+                return result.fail(Status::Invalid, "Incomplete frame output", end * 8);
+        }
         ++result.frames;
         result.expected += plain;
         pos = body + payload;
