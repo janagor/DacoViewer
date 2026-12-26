@@ -1,6 +1,7 @@
 #include <dacoviewer/analysis.h>
 #include <charconv>
 #include "vectors.h"
+#include "sparse.h"
 #include <iostream>
 #include <sstream>
 
@@ -47,6 +48,27 @@ constexpr Fixture corpus[] = {
 } // namespace
 int main()
 {
+    for (auto format : { Format::Zip, Format::Tiff }) {
+        Sparse source(format);
+        Limits limits;
+        bool zip = format == Format::Zip;
+        limits.unit = zip ? 2 : 1;
+        limits.input = 128 << 10;
+        auto a = analyze(source, Format::Auto, limits);
+        Bytes expected = zip
+                ? Bytes{ Byte{ 'A' }, Byte{ 'B' }, Byte{ 'C' }, Byte{ 'D' } }
+                : Bytes{ Byte{ 255 }, Byte{ }, Byte{ }, Byte{ 255 }, Byte{ }, Byte{ } };
+        if (a.status != Status::Complete || a.format != format || a.preview != expected
+            || a.verified != (zip ? 4u : 0u) || source.total > limits.input * 3
+            || !std::ranges::any_of(a.nodes, [zip](const auto &node) {
+                   if (zip)
+                       return node.kind == Kind::Packet
+                               && node.bits.begin >= (Sparse::gap + 73) * 8;
+                   return node.label == "Strip offsets 273 [0]" && node.value == Sparse::gap + 16
+                           && node.bits.begin == (Sparse::gap + 164) * 8;
+               }))
+            return 6;
+    }
     static constexpr std::pair<std::string_view, std::string_view> expected[] = {
 #include "semantic.inc"
     };

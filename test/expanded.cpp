@@ -1,4 +1,5 @@
 #include "vectors.h"
+#include "sparse.h"
 #include <catch2/catch_test_macros.hpp>
 #include <algorithm>
 #include <thread>
@@ -926,4 +927,43 @@ TEST_CASE("A trailing global pax record precedes the TAR end markers")
     CHECK(fieldAt(a, "pax attribute", 2560, 12).text.starts_with("12 mtime=42"));
     CHECK(fieldAt(a, "pax padding", 2572, 500).value == 500);
     CHECK(fieldAt(a, "End markers and padding", 3072, 1024).kind == Kind::Field);
+}
+TEST_CASE("Seekable inspectors use bounded reads beyond four GiB")
+{
+    constexpr auto gap = Sparse::gap;
+    for (auto format : { Format::Zip, Format::Tiff }) {
+        Sparse source(format);
+        Limits l;
+        l.unit = format == Format::Zip ? 2 : 1;
+        l.input = 128 << 10;
+        auto a = analyze(source, Format::Auto, l);
+        CAPTURE(format, a.diagnostic, source.total);
+        REQUIRE(a.status == Status::Complete);
+        CHECK(a.format == format);
+        CHECK(a.size == source.size());
+        CHECK(source.total < 3 * l.input);
+        CHECK(a.stats.wire.count == l.input);
+        if (format == Format::Zip) {
+            CHECK(a.verified == 4);
+            CHECK(fieldAt(a, "Local header", gap + 39, 30).value == gap + 39);
+            CHECK(fieldAt(a, "Payload", gap + 73, 6).output == Range{ 0, 4 });
+            CHECK(fieldAt(a, "2  same", gap + 129, 62).value == 2);
+            CHECK(std::ranges::any_of(a.nodes, [](auto &n) {
+                return n.kind == Kind::Packet && n.bits.begin >= (Sparse::gap + 73) * 8
+                        && n.bits.end <= (Sparse::gap + 79) * 8 && n.mapping == Mapping::Exact;
+            }));
+        } else {
+            CHECK(a.verified == 0);
+            CHECK(a.thumbnail.size() == 8);
+            CHECK(fieldAt(a, "Strip offsets 273 [0]", gap + 164, 8).value == gap + 16);
+            CHECK(fieldAt(a, "Tag 318 [0]", gap + 408, 8).value != 0);
+        }
+        source.failure = ReadStatus::Pending;
+        CHECK(analyze(source, format, l).status == Status::Pending);
+        source.failure = ReadStatus::Error;
+        CHECK(analyze(source, format, l).status == Status::Io);
+        source.failure.reset();
+        l.input = 8;
+        CHECK(analyze(source, format, l).status == Status::Limit);
+    }
 }

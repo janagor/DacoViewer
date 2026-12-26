@@ -284,7 +284,7 @@ void gifImage(Inspection &s)
         }
     }
 }
-void tiffTag(Inspection &s, Offset page, size_t at, size_t width, bool big)
+void tiffTag(Inspection &s, Offset page, Offset at, size_t width, bool big)
 {
     auto key = s.number(at, 2, big), type = s.number(at + 2, 2, big),
          count = s.number(at + 4, width, big);
@@ -305,12 +305,11 @@ void tiffTag(Inspection &s, Offset page, size_t at, size_t width, bool big)
     auto field = at + 4 + width;
     bool indirect = count > width / size;
     auto start = indirect ? s.number(field, width, big) : field;
-    if (start > s.bytes.size() || count > (s.bytes.size() - start) / size)
+    if (start > s.a.size || count > (s.a.size - start) / size)
         return;
-    auto id =
-            s.field(label, at, 4 + 2 * width, s.number(size_t(start), size, big), page, Kind::Scope,
-                    "Type " + to_string(type) + " · " + to_string(count)
-                            + (indirect ? " indirect" : " inline") + " values");
+    auto id = s.field(label, at, 4 + 2 * width, s.number(start, size, big), page, Kind::Scope,
+                      "Type " + to_string(type) + " · " + to_string(count)
+                              + (indirect ? " indirect" : " inline") + " values");
     if (!id)
         return;
     s.field("Type", at + 2, 2, type, id);
@@ -318,7 +317,7 @@ void tiffTag(Inspection &s, Offset page, size_t at, size_t width, bool big)
     if (indirect)
         s.field("Value offset", field, width, start, id);
     for (Offset i = 0; i < count && s.active(); ++i) {
-        auto pos = size_t(start + i * size);
+        auto pos = start + i * size;
         if (!s.field(label + " [" + to_string(i) + "]", pos, size, s.number(pos, size, big), id)) {
             s.a.omit(0, count - i - 1);
             break;
@@ -329,12 +328,14 @@ void tiffImage(Inspection &s)
 {
     auto &a = s.a;
     auto index = std::make_unique<tiff::index>();
-    tiff::limits caps{
-        { }, s.limits.input, s.limits.output, s.limits.metadata, s.limits.output, rasterCap
-    };
+    tiff::limits caps{ { },
+                       std::max(a.size, s.limits.input),
+                       s.limits.output,
+                       s.limits.metadata,
+                       s.limits.output,
+                       rasterCap };
     if (!s.check(index->reset(a.size, caps)))
         return;
-    archive::memory_source input{ s.bytes };
     bool big = s.number(0, 1) == 'M';
     bool wide = s.number(2, 2, big) == 43;
     size_t width = wide ? 8 : 4, countSize = wide ? 8 : 2, tagSize = wide ? 20 : 12;
@@ -343,7 +344,7 @@ void tiffImage(Inspection &s)
             big ? "Big endian" : "Little endian");
     std::optional<tiff::page> selected;
     while (s.active()) {
-        auto next = index->step(input, s.limits.quota);
+        auto next = index->step(*s.ranges, s.limits.quota);
         if (!s.check(next))
             return;
         if (*next.value_if() == tiff::index_status::done)
@@ -353,7 +354,7 @@ void tiffImage(Inspection &s)
         auto page = index->current();
         auto ordinal = page.index() + 1;
         auto &spec = page.info();
-        auto count = s.number(size_t(at), countSize, big);
+        auto count = s.number(at, countSize, big);
         auto id = s.field("Page " + to_string(ordinal), at, countSize + tagSize * count + width,
                           ordinal, 0, Kind::Unit,
                           to_string(page.blocks()) + (spec.tile_width_ ? " tiles" : " strips")
@@ -362,9 +363,9 @@ void tiffImage(Inspection &s)
                                   + (spec.predictor_ ? " · predictor" : ""));
         at += countSize;
         for (Offset i = 0; i < count && s.active(); ++i, at += tagSize) {
-            tiffTag(s, id, size_t(at), width, big);
+            tiffTag(s, id, at, width, big);
         }
-        at = s.number(size_t(at), width, big);
+        at = s.number(at, width, big);
         if (ordinal == std::max(1u, s.limits.unit))
             selected = page;
     }

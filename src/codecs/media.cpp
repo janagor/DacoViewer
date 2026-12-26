@@ -165,25 +165,24 @@ void inspectSeven(Source &source, Analysis &a, const Limits &l, StopToken stop)
     if (!s.load(source))
         return;
     namespace sz = seven_zip;
-    sz::limits caps{ l.input, l.output, l.output, l.output };
+    sz::limits caps{ std::max(l.input, a.size), l.output, l.output, l.output };
     auto index = std::make_unique<sz::index>();
     auto reader = std::make_unique<sz::decoder>();
     Bytes directory(index->workspace_size(caps)), scratch;
     if (!s.check(index->reset(a.size, caps, directory)))
         return;
-    archive::memory_source input{ s.bytes };
     s.field("Start header", 0, 32);
     s.field("Start CRC32", 8, 4, s.number(8, 4), 0, Kind::Integrity);
     auto packed = s.number(12, 8), length = s.number(20, 8);
     if (a.size >= 32 && packed <= a.size - 32) {
         s.field("Packed streams", 32, packed, packed, 0, Kind::Scope);
-        s.field(s.number(size_t(32 + packed), 1) == 23 ? "Encoded next header" : "Next header",
-                32 + packed, length, length);
+        s.field(s.number(32 + packed, 1) == 23 ? "Encoded next header" : "Next header", 32 + packed,
+                length, length);
         s.field("Next header CRC32", 28, 4, s.number(28, 4), 0, Kind::Integrity);
     }
     Offset chosen = 0;
     while (s.active()) {
-        auto step = index->step(input, l.quota);
+        auto step = index->step(*s.ranges, l.quota);
         if (!s.check(step))
             return;
         if (*step.value_if() == sz::index_status::done)

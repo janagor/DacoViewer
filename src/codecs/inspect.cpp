@@ -1,7 +1,59 @@
 #include "inspect.h"
 namespace dacoviewer {
+bool RangeInput::fill(Page &page, Offset offset) noexcept
+{
+    if (!m_remaining) {
+        m_status = Status::Limit;
+        return false;
+    }
+    page.start = m_remaining < pageSize ? offset : offset - offset % pageSize;
+    page.length = size_t(std::min<Offset>({ pageSize, m_remaining, m_extent - page.start }));
+    m_remaining -= page.length;
+    // The public decoder callback is noexcept. A native file cache can
+    // still throw while allocating or refreshing a page.
+#ifdef __cpp_exceptions
+    try {
+#endif
+        m_status =
+                readExact(m_source, page.start, std::span(page.bytes).first(page.length), m_stop);
+#ifdef __cpp_exceptions
+    } catch (const std::bad_alloc &) {
+        m_status = Status::Limit;
+    } catch (...) {
+        m_status = Status::Io;
+    }
+#endif
+    return m_status == Status::Complete;
+}
+dacoexec::read_result RangeInput::operator()(Offset offset, std::span<Byte> target) noexcept
+{
+    if (m_status != Status::Complete || offset > m_extent)
+        return { .failed_ = true };
+    size_t written = 0;
+    while (written < target.size() && offset < m_extent) {
+        auto page = std::ranges::find_if(m_pages, [offset](const auto &p) {
+            return offset >= p.start && offset - p.start < p.length;
+        });
+        if (page == m_pages.end()) {
+            page = m_pages.begin() + (m_next++ % m_pages.size());
+            if (!fill(*page, offset))
+                return { .failed_ = true };
+        }
+        auto local = size_t(offset - page->start);
+        auto n = std::min(target.size() - written, page->length - local);
+        std::ranges::copy(std::span(page->bytes).subspan(local, n),
+                          target.subspan(written).begin());
+        written += n;
+        offset += n;
+    }
+    return { .count_ = written, .final_ = offset == m_extent };
+}
 bool Inspection::load(Source &source)
 {
+    if (a.format == Format::Zip || a.format == Format::Tiff || a.format == Format::SevenZip) {
+        ranges = std::make_unique<RangeInput>(source, limits.input, stop);
+        return true;
+    }
     if (source.size() > std::min<Offset>(limits.input, 32u << 20)) {
         a.fail(Status::Limit, "Input exceeds bounded inspection window");
         return false;
@@ -16,6 +68,12 @@ bool Inspection::load(Source &source)
 }
 bool Inspection::active()
 {
+    if (ranges && ranges->status() != Status::Complete) {
+        auto status = ranges->status();
+        a.fail(status,
+               status == Status::Limit ? "Range read budget reached" : "Range read interrupted");
+        return false;
+    }
     if (!stop.stop_requested())
         return true;
     a.fail(Status::Cancelled, "Cancelled");
@@ -24,7 +82,7 @@ bool Inspection::active()
 Offset Inspection::field(std::string label, Offset begin, Offset size, Offset value, Offset parent,
                          Kind kind, std::string text)
 {
-    if (begin > a.size || size > a.size - begin)
+    if (begin > a.size || size > a.size - begin || (ranges && ranges->status() != Status::Complete))
         return 0;
     Node node{ 0, parent, kind, std::move(label), { begin * 8, (begin + size) * 8 }, value };
     node.text = std::move(text);
@@ -37,13 +95,23 @@ void Inspection::publish(Wire data)
     a.preview.insert(a.preview.end(), retained.begin(), retained.end());
     a.delivered += data.size();
 }
-Offset Inspection::number(size_t at, size_t count, bool big) const
+Offset Inspection::number(Offset at, size_t count, bool big) const
 {
-    if (count > 8 || at > bytes.size() || count > bytes.size() - at)
+    auto extent = ranges ? a.size : bytes.size();
+    if (count > 8 || at > extent || count > extent - at)
         return 0;
+    std::array<Byte, 8> fieldBytes;
+    Wire data;
+    if (ranges) {
+        if ((*ranges)(at, std::span(fieldBytes).first(count)).count_ != count)
+            return 0;
+        data = fieldBytes;
+    } else {
+        data = Wire(bytes).subspan(size_t(at), count);
+    }
     Offset value = 0;
     for (size_t i = 0; i < count; ++i)
-        value = value * 256 + std::to_integer<unsigned>(bytes[at + (big ? i : count - i - 1)]);
+        value = value * 256 + std::to_integer<unsigned>(data[big ? i : count - i - 1]);
     return value;
 }
 std::string entryName(const dacoexec::archive::entry &entry)
@@ -75,35 +143,44 @@ void Inspection::nested(Format format, const std::vector<Range> &segments, Offse
 {
     if (!parent || segments.empty() || !a.remainingRecords(limits) || limits.output <= a.delivered)
         return;
-    Bytes data;
-    size_t size = 0;
-    for (auto part : segments) {
-        if (!part.length() || part.end > bytes.size() || part.length() > bytes.size() - size)
-            return;
-        size += size_t(part.length());
-    }
-    data.reserve(size);
-    std::vector<Offset> starts;
-    for (auto segment : segments) {
-        if (!active() || segment.end > bytes.size()
-            || segment.length() > limits.input - data.size())
-            return;
-        if (!segment.length())
-            continue;
-        starts.push_back(data.size() * 8);
-        auto part = Wire(bytes).subspan(size_t(segment.begin), size_t(segment.length()));
-        data.insert(data.end(), part.begin(), part.end());
-    }
-    if (data.empty() || starts.size() != segments.size())
-        return;
-    Memory child(std::move(data));
     Limits budget = limits;
     budget.records = a.remainingRecords(limits) / 2;
     budget.preview = 0;
     budget.output -= a.delivered;
     if (!budget.records)
         return;
-    auto decoded = analyze(child, format, budget, stop);
+    std::vector<Offset> starts;
+    Analysis decoded;
+    if (ranges) {
+        // ZIP has one contiguous payload. Keep its absolute position in
+        // the slice and expose only payload-relative reads to DEFLATE.
+        auto payload = segments.front();
+        if (segments.size() != 1 || !payload.length() || payload.length() > limits.input)
+            return;
+        auto child = Slice::make(ranges->source(), payload.begin, payload.length());
+        if (!child)
+            return;
+        starts.push_back(0);
+        decoded = analyze(*child, format, budget, stop);
+    } else {
+        Bytes data;
+        size_t size = 0;
+        for (auto part : segments) {
+            if (!part.length() || part.end > bytes.size() || part.length() > bytes.size() - size)
+                return;
+            size += size_t(part.length());
+        }
+        data.reserve(size);
+        for (auto segment : segments) {
+            if (!active())
+                return;
+            starts.push_back(data.size() * 8);
+            auto part = Wire(bytes).subspan(size_t(segment.begin), size_t(segment.length()));
+            data.insert(data.end(), part.begin(), part.end());
+        }
+        Memory child(std::move(data));
+        decoded = analyze(child, format, budget, stop);
+    }
     if (!active())
         return;
     if (decoded.status != Status::Complete) {

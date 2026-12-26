@@ -11,15 +11,14 @@ void inspectZip(Inspection &s)
     auto &a = s.a;
     auto &l = s.limits;
     auto index = std::make_unique<zip::index>();
-    zip::limits caps{ l.input, l.output, 100000, l.metadata };
+    zip::limits caps{ std::max(l.input, a.size), l.output, 100000, l.metadata };
     if (!s.check(index->reset(a.size, caps)))
         return;
-    archive::memory_source input{ s.bytes };
     zip::entry selected{ };
     Bytes name;
     Offset central = 0, end = 0, unit = 0;
     while (s.active()) {
-        auto next = index->step(input, l.quota);
+        auto next = index->step(*s.ranges, l.quota);
         if (!s.check(next))
             return;
         if (*next.value_if() == zip::index_status::done)
@@ -31,7 +30,7 @@ void inspectZip(Inspection &s)
         if (!info.index_)
             central = item.directory_offset_;
         end = item.directory_end_;
-        auto n = size_t(central);
+        auto n = central;
         auto length = 46 + s.number(n + 28, 2) + s.number(n + 30, 2) + s.number(n + 32, 2);
         auto file = info.kind_ == archive::kind::regular;
         auto id = s.field(
@@ -54,21 +53,25 @@ void inspectZip(Inspection &s)
     }
     if (!s.active())
         return;
-    bool wide = s.number(size_t(end), 4) == 0x06064b50;
+    bool wide = s.number(end, 4) == 0x06064b50;
     s.field(wide ? "ZIP64 end records" : "End record", end, a.size - end);
-    if (!l.unit)
+    if (!s.active() || !l.unit)
         return;
     if (name.empty())
         return a.fail(Status::Invalid, "No such file entry");
     a.unit = l.unit;
+    if (*selected.info_.compressed_size_ > l.input)
+        return a.fail(Status::Limit, "Selection input budget reached");
     auto decoder = std::make_unique<zip::decoder>();
     if (!s.check(decoder->reset(selected, caps)))
         return;
     s.selected(*decoder);
     if (a.status != Status::Complete)
         return;
-    auto off = size_t(selected.local_offset_);
+    auto off = selected.local_offset_;
     auto start = off + 30 + s.number(off + 26, 2) + s.number(off + 28, 2);
+    if (!s.active())
+        return;
     auto packed = *selected.info_.compressed_size_;
     auto payload = s.field("Payload", start, packed, packed, unit, Kind::Scope);
     if (payload) {
@@ -79,12 +82,13 @@ void inspectZip(Inspection &s)
     }
     if (selected.flags_ & 8) {
         auto at = start + packed;
-        auto signature = s.number(size_t(at), 4) == 0x08074b50
-                && s.number(size_t(at + 4), 4) == selected.crc_;
+        auto signature = s.number(at, 4) == 0x08074b50 && s.number(at + 4, 4) == selected.crc_;
         auto width = selected.wide_sizes_ || s.number(off + 18, 4) == UINT32_MAX
                 || s.number(off + 22, 4) == UINT32_MAX;
         s.field("Data descriptor", at, (width ? 20u : 12u) + (signature ? 4u : 0u), 0, unit);
     }
+    if (!s.active())
+        return;
     a.description = "CRC32 passed";
     if (selected.method_ == zip::method::deflate)
         s.nested(Format::Deflate, { { start, start + packed } }, payload, true);
