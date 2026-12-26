@@ -1,12 +1,14 @@
 #ifndef DACOVIEWER_WASM_WORKER_H
 #define DACOVIEWER_WASM_WORKER_H
 #include "../session.h"
+#include <functional>
 namespace dacoviewer {
 class Worker
 {
 public:
     Worker();
     ~Worker();
+    std::function<void()> notify;
     bool ready() const;
     void pick();
     bool picked();

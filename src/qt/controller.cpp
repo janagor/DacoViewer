@@ -96,11 +96,13 @@ Controller::Controller()
         if (generation == m_generation)
             m_worker.page(generation, at);
     });
-    connect(&m_timer, &QTimer::timeout, this, &Controller::poll);
-    m_timer.start(15);
 #ifdef __EMSCRIPTEN__
+    m_worker.notify = [this] { poll(); };
     m_available = false;
     m_message = "Starting analysis worker…";
+#else
+    connect(&m_timer, &QTimer::timeout, this, &Controller::poll);
+    m_timer.start(15);
 #endif
 }
 void Controller::clear()
@@ -185,6 +187,11 @@ void Controller::poll()
         auto snapshot = std::get<Snapshot>(*reply);
         if (snapshot->generation != m_generation)
             continue;
+#ifdef __EMSCRIPTEN__
+        if (snapshot->status == Status::Io
+            || (snapshot->status == Status::Limit && !snapshot->size))
+            m_path = QUrl();
+#endif
         m_input.reset(m_generation, snapshot->size);
         m_output.reset(m_generation, snapshot->preview.size(), snapshot);
         m_tree.reset(snapshot);

@@ -2,14 +2,35 @@
 #include "protocol.h"
 #include <emscripten.h>
 namespace dacoviewer {
+extern "C" EMSCRIPTEN_KEEPALIVE void viewerPoll(Worker *worker)
+{
+    if (worker->notify)
+        worker->notify();
+}
 // clang-format off
-EM_JS(void, startWorker, (), {
-    const bridge = Module.viewer = {state:0, queue:[]};
+EM_JS(void, startWorker, (Worker *owner), {
+    const bridge = Module.viewer = {state:0, queue:[], owner};
+    bridge.schedule = () => {
+        if (bridge.scheduled) return;
+        bridge.scheduled = true;
+        queueMicrotask(() => {
+            bridge.scheduled = false;
+            if (bridge.owner) Module._viewerPoll(bridge.owner);
+        });
+    };
     try {
         const worker = bridge.worker = new Worker("analysis-worker.js");
-        worker.onerror = () => bridge.state = -1;
+        worker.onerror = () => { bridge.state = -1; bridge.schedule(); };
         worker.onmessage = ({ data }) =>
         {
+            if (data.id !== undefined && bridge.id !== data.id) return;
+            bridge.schedule();
+            if (data.type === "sessionError" && data.version === 1 && data.id) {
+                bridge.file = null;
+                bridge.id = "";
+                bridge.queue = [{kind: data.reason === "size" ? -2 : -1}];
+                return;
+            }
             if (data.version !== 1 || data.type === "error") {
                 bridge.state = -1;
                 return;
@@ -26,15 +47,16 @@ EM_JS(void, startWorker, (), {
         };
     } catch (e) {
         bridge.state = -1;
+        bridge.schedule();
     }
 });
 Worker::Worker()
 {
-    startWorker();
+    startWorker(this);
 }
 Worker::~Worker()
 {
-    EM_ASM({ Module.viewer.worker ?.terminate(); });
+    EM_ASM({ Module.viewer.owner = 0; Module.viewer.worker?.terminate(); });
 }
 bool Worker::ready() const
 {
@@ -55,9 +77,9 @@ EM_JS(void,chooseLocal,(),{
     const file=picker.files[0];
     picker.remove();
     if(!file)return;
-    if(!Number.isSafeInteger(file.size)){bridge.state=-1;return;}
-    bridge.file=file;
+    bridge.nextFile=file;
     bridge.pending=true;
+    bridge.schedule();
  };
  picker.click();
 });
@@ -67,6 +89,8 @@ bool Worker::picked(){
     const viewer=Module.viewer;
     if(!viewer.pending)return 0;
     viewer.pending=false;
+    viewer.file=viewer.nextFile;
+    viewer.nextFile=null;
     return 1;
  });
 }
@@ -82,9 +106,12 @@ void Worker::open(Job job){
     submit(std::to_string(job.generation).c_str(),int(job.format),double(job.limits.detailFrom));
 }
 void Worker::cancel(){
+    m_pending.reset();
     EM_ASM({
         const bridge=Module.viewer;
         bridge.file=null;
+        bridge.nextFile=null;
+        bridge.pending=false;
         bridge.queue=[];
         bridge.worker?.postMessage({type:"cancel",id:bridge.id,version:1});
         bridge.id="";
@@ -94,6 +121,8 @@ EM_JS(int,receive,(Byte* target,unsigned *size,double *offset),{
     const bridge=Module.viewer;
     const data=bridge.queue.shift();
     if(!data)return 0;
+    if(bridge.queue.length)bridge.schedule();
+    if(data.kind < 0)return data.kind;
     HEAPU8.set(data.bytes,target);
     HEAPU32[size>>2]=data.bytes.length;
     HEAPF64[offset>>3]=data.offset;
@@ -120,6 +149,16 @@ std::optional<Reply> Worker::poll()
     int kind = receive(m_buffer.data(), &size, &offset);
     if (!kind)
         return { };
+    if (kind < 0) {
+        m_pending.reset();
+        auto error = std::make_shared<Analysis>();
+        error->generation = m_generation;
+        if (kind == -2)
+            error->fail(Status::Limit, "Unsupported file size");
+        else
+            error->fail(Status::Io, "Local file read failed");
+        return Reply{ Snapshot(error) };
+    }
     auto bytes = std::span(m_buffer).first(size);
     protocol::Reader reader{ bytes };
     auto failure = [this]() -> std::optional<Reply> {

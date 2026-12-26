@@ -1,4 +1,5 @@
 """Serve a local build and verify picker-to-worker snapshots with network access blocked."""
+from base64 import b64encode
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -11,7 +12,41 @@ import zlib
 from playwright.sync_api import sync_playwright
 
 
+# Inject failures only in the worker created by the fault test page. Register
+# the listener before importing the production worker so it sees each open.
+fault_worker = """
+const Reader = self.FileReaderSync;
+let failAt = 0, calls = 0, fault;
+addEventListener("message", ({data}) => {
+    if (data.type === "open") {
+        fault = data.file.name;
+        calls = 0;
+        failAt = fault === "first" ? 1 : fault === "later" ? 2 : 0;
+        if (fault === "size")
+            Object.defineProperty(data.file, "size", {value:2**53});
+    }
+    if (data.type === "page" && fault === "page") failAt = calls + 1;
+});
+self.FileReaderSync = class {
+    readAsArrayBuffer(blob) {
+        if (++calls === failAt) throw new DOMException("Test read failure");
+        return new Reader().readAsArrayBuffer(blob);
+    }
+};
+importScripts("analysis-worker.js");
+"""
+
+
 class QuietHandler(SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if self.path != "/fault-worker.js":
+            return super().do_GET()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/javascript")
+        self.end_headers()
+        self.wfile.write(fault_worker.encode())
+
+
     def log_message(self, *_):
         pass
 
@@ -26,14 +61,26 @@ corpus = [
 ]
 
 monitor = """
+window.addEventListener("load", () => {
+    const load = window.qtLoad;
+    window.qtLoad = async options => {
+        const module = await load(options);
+        window.bridge = module.viewer;
+        return module;
+    };
+});
 window.ready = false;
 window.errors = [];
+window.sessionErrors = [];
 window.Worker = class extends Worker {
     constructor(...args) {
+        if (location.search === "?faults") args[0] = "fault-worker.js";
         super(...args);
+        window.viewerWorker ??= this;
         this.addEventListener("message", ({data}) => {
             if (data.type === "ready") window.ready = data.version === 1 && data.codecs === 4;
             if (data.type === "error") errors.push("worker");
+            if (data.type === "sessionError") sessionErrors.push(data.reason);
             if (data.type === "metrics") report.metrics = data;
             if (data.type === "cancelled") report.delay = performance.now() - report.cancel;
             if (data.type !== "batch") return;
@@ -82,6 +129,84 @@ def packet_spans(parts):
         assert pos == len(chunk)
 
 
+def pick(page, name="sample.drl"):
+    page.evaluate("resetReport()")
+    with page.expect_file_chooser(timeout=5000) as pending:
+        page.mouse.move(150, 90)
+        page.mouse.click(204, 30, delay=70)
+    pending.value.set_files({"name": name, "mimeType": "application/octet-stream",
+                             "buffer": bytes.fromhex(corpus[0][0])})
+    page.wait_for_function("report.first !== undefined || sessionErrors.length || errors.length",
+                           timeout=5000)
+
+
+def check_selection(page, selected):
+    # Inspect the actual Qt rendering. Green cell backgrounds must occupy
+    # bytes 21 and 22 on the wire and all four decoded bytes.
+    for _ in range(12):
+        page.wait_for_timeout(125)
+        png = b64encode(page.screenshot()).decode()
+        matches = page.evaluate("""async png => {
+            const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));
+            const bitmap = await createImageBitmap(new Blob([bytes], {type:"image/png"}));
+            const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+            const ctx = canvas.getContext("2d");
+            ctx.drawImage(bitmap, 0, 0);
+            bitmap.close();
+            function highlighted(x,y) {
+                const px = ctx.getImageData(x,y,30,20).data;
+                let count = 0;
+                for(let i=0; i<px.length; i+=4)
+                    if(px[i]===32 && px[i+1]===88 && px[i+2]===79) count++;
+                return count>300;
+            }
+            return [highlighted(676,217),highlighted(714,217),
+                    ...[486,524,562,600].map(x=>highlighted(x,644))];
+        }""", png)
+        if matches == [selected] * 6:
+            return
+    raise AssertionError(("Qt packet highlights", matches, selected))
+
+
+def faults(browser, url):
+    page = browser.new_page(viewport={"width": 1400, "height": 920})
+    page.add_init_script(monitor)
+    page.goto(url + "?faults")
+    page.wait_for_function("window.ready")
+    page.wait_for_timeout(500)
+    page.context.set_offline(True)
+    for name in ("first", "later", "page", "size"):
+        pick(page, name)
+        page.wait_for_function("sessionErrors.length", timeout=5000)
+        assert page.evaluate("sessionErrors.shift()") == ("size" if name == "size" else "read")
+        page.wait_for_function("!bridge.file && !bridge.id && !bridge.queue.length")
+        assert page.evaluate("bridge.state") == 1
+        page.wait_for_timeout(200)
+        pick(page)
+        page.wait_for_function("report.done", timeout=5000)
+        page.wait_for_timeout(250)
+    page.evaluate("""viewerWorker.dispatchEvent(new MessageEvent('message',
+        {data:{version:1,id:'1',type:'sessionError',reason:'read'}}))""")
+    page.wait_for_timeout(200)
+    page.mouse.click(503, 653)
+    check_selection(page, True)
+    page.close()
+
+    failed = browser.new_page(viewport={"width": 1400, "height": 920})
+    failed.add_init_script(monitor)
+    failed.route("**/analysis-worker.js", lambda route: route.fulfill(
+        content_type="application/javascript", body='postMessage({version:1,type:"error"})'))
+    failed.goto(url)
+    failed.wait_for_function("errors.length > 0", timeout=10000)
+    failed.wait_for_timeout(500)
+    choosers = []
+    failed.on("filechooser", lambda _: choosers.append(True))
+    failed.mouse.click(204, 30)
+    failed.wait_for_timeout(250)
+    assert not choosers and failed.evaluate("bridge.state") == -1
+    failed.close()
+
+
 def run(engine, url):
     browser = engine.launch()
     page = browser.new_page(viewport={"width": 1400, "height": 920})
@@ -115,13 +240,15 @@ def run(engine, url):
         delivered, verified = struct.unpack_from("<QQ", header, 80)
         return report, fmt, status, delivered, verified
 
-    page.evaluate("resetReport()")
-    with page.expect_file_chooser(timeout=5000) as pending:
-        page.mouse.click(204, 30)
-    pending.value.set_files({"name": "sample.drl", "mimeType": "application/octet-stream",
-                             "buffer": bytes.fromhex(corpus[0][0])})
+    pick(page)
     assert result()[1:] == (2, 0, 4, 4)
+    page.wait_for_timeout(350)
     page.mouse.click(503, 653)
+    check_selection(page, True)
+    page.mouse.click(500, 169)
+    check_selection(page, False)
+    page.mouse.click(520, 880)
+    check_selection(page, True)
     page.keyboard.press("Tab")
     page.set_viewport_size({"width": 1200, "height": 800})
     generation = 0
@@ -165,6 +292,8 @@ def run(engine, url):
     assert not categories and not failures and not page.evaluate("errors"), (categories, failures)
     print(engine.name, browser.version, "startup ms", round(startup), "first page ms",
           round(report["first"], 2), "post-start requests", len(categories))
+    page.close()
+    faults(browser, url)
     browser.close()
 
 

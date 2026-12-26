@@ -21,10 +21,28 @@ function advance(module, id) {
 function page(file, id, offset) {
     if (id !== generation || !Number.isSafeInteger(offset) || offset < 0 || offset > file.size) return;
     const bytes = new Uint8Array(new FileReaderSync().readAsArrayBuffer(file.slice(offset,offset+65536)));
+    if (bytes.length !== Math.min(file.size-offset, 65536)) throw new Error("Short read");
     send(id,5,bytes,offset);
 }
 let running = false;
 let pending = null;
+
+function release(module) {
+    generation = "";
+    pending = null;
+    nextPacket = -1;
+    module.cancelled = true;
+    if (!running) {
+        module.file = null;
+        module._closeLocal();
+    }
+}
+
+function sessionError(module, id, reason) {
+    if (generation !== id) return;
+    release(module);
+    postMessage({type:"sessionError", version:protocol, id, reason});
+}
 
 async function drain(module) {
     if (running) return;
@@ -36,26 +54,29 @@ async function drain(module) {
             module.cancelled = false;
             module.file = job.file;
             module.copied = 0;
+            module.readFailed = false;
             nextPacket = -1;
-            page(module.file,job.id,0);
-            const status = await module.ccall("openLocal", "number", ["number","number","number"],
-                [job.file.size, job.format, job.detail || 0], {async:true});
-            if (generation !== job.id || module.cancelled) continue;
-            if (status < 0) throw new Error("Worker rejected input");
-            if (job.measure)
-                postMessage({type:"metrics", version:protocol, id:job.id, heap:module.HEAPU8.byteLength,
-                             stack:module._sampledStack(), copied:module.copied});
-            nextPacket = 0;
-            advance(module,job.id);
+            try {
+                page(module.file, job.id, 0);
+                const status = await module.ccall("openLocal", "number", ["number","number","number"],
+                    [job.file.size, job.format, job.detail || 0], {async:true});
+                if (generation !== job.id || module.cancelled) continue;
+                if (status < 0 || module.readFailed) {
+                    sessionError(module, job.id, module.readFailed ? "read" : "size");
+                    continue;
+                }
+                if (job.measure)
+                    postMessage({type:"metrics", version:protocol, id:job.id, heap:module.HEAPU8.byteLength,
+                                 stack:module._sampledStack(), copied:module.copied});
+                nextPacket = 0;
+                advance(module, job.id);
+            } catch (error) {
+                sessionError(module, job.id, "read");
+            }
         }
-    } catch (error) {
-        postMessage({type:"error",version:protocol,id:generation});
     } finally {
-        running=false;
-        if(!generation){
-            module._closeLocal();
-            module.file=null;
-        }
+        running = false;
+        if (!generation) release(module);
     }
 }
 
@@ -65,28 +86,26 @@ onmessage = async ({ data }) => {
     const module = await ready;
     const reply = message => postMessage({ ...message, version: protocol, id: data.id });
     if (data.type === "cancel" && generation === data.id) {
-        generation="";
-        pending=null;
-        module.cancelled=true;
+        release(module);
         reply({type:"cancelled"});
-        if(!running){
-            module.file=null;
-            module._closeLocal();
-        }
         return;
     }
     if (data.type === "credit" && !running) advance(module,data.id);
     if (data.type === "page" && module.file && !pending) {
         try { page(module.file,data.id,data.offset); }
-        catch (error) { reply({type:"error"}); }
+        catch (error) { sessionError(module, data.id, "read"); }
     }
     if (data.type === "open") {
-        if (!(data.file instanceof File) || !Number.isSafeInteger(data.file.size) ||
-            typeof FileReaderSync !== "function" || !data.id) {
-            reply({type:"error"});
+        if (!data.id) return;
+        generation = data.id;
+        if (!(data.file instanceof File) || typeof FileReaderSync !== "function") {
+            sessionError(module, data.id, "read");
             return;
         }
-        generation=data.id;
+        if (!Number.isSafeInteger(data.file.size) || data.file.size < 0) {
+            sessionError(module, data.id, "size");
+            return;
+        }
         module.cancelled=true;
         pending=data;
         await drain(module);

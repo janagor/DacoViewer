@@ -13,11 +13,11 @@ EM_JS(int,readSlice,(double at,unsigned count, Byte *target),{
     const file=Module.file;
     if(!file || !Number.isSafeInteger(at) || at<0 || at>file.size || count>65536 || count>file.size-at)return 0;
     const bytes=new Uint8Array(new FileReaderSync().readAsArrayBuffer(file.slice(at,at+count)));
-    if(bytes.length!==count)return 0;
+    if(bytes.length!==count){Module.readFailed=true;return 0;}
     HEAPU8.set(bytes,target);
     Module.copied += count;
     return 1;
- }catch(error){return 0;}
+ }catch(error){Module.readFailed=true;return 0;}
 });
 class Blob final:public Source{
 public:
