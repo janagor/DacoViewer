@@ -12,3 +12,8 @@ packet = (b"DRL1" + bytes(4) + bytes.fromhex("010400000002000000")
 (root / "truncated").write_bytes(packet[:-1])
 (root / "blocks").write_bytes(bytes.fromhex("72040c0800"))
 (root / "zlib").write_bytes(zlib.compress(b"AAAA"))
+import gzip
+member = gzip.compress(b"AAAA", mtime=0)
+(root / "gzip").write_bytes(member)
+(root / "members").write_bytes(member + member)
+(root / "bad-member").write_bytes(member + member[:-1])

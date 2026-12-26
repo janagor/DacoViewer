@@ -1,4 +1,6 @@
 [
+  ["src/codecs/driver.h","a.members = p.members_;","a.members = 0;","gzip member boundaries and verified prefixes"],
+  ["src/codecs/driver.h","std::min(a.delivered, p.verified_bytes_)","a.delivered","gzip member boundaries and verified prefixes"],
   ["src/codecs/inflate.cpp","auto observation = codec->observation();","if (a.status == Status::Integrity) { a.status=Status::Complete; return; } auto observation = codec->observation();","zlib checksum and raw DEFLATE expansion caps"],
   ["src/codecs/inflate.cpp","node.bits = range(event.bits_);","node.bits = range(event.bits_); node.bits.begin+=16;","zlib checksum and raw DEFLATE expansion caps"],
   ["include/dacoviewer/range.h","bytes > UINT64_MAX","bytes >= UINT64_MAX","checked bit conversion"],

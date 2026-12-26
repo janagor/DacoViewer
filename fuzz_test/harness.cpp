@@ -28,6 +28,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *input, size_t size)
     format = Format::Drl;
 #  elif defined(FUZZ_deflate)
     format = Format::Deflate;
+#  elif defined(FUZZ_gzip)
+    format = Format::Gzip;
 #  endif
     auto result = analyze(source, format, limits);
     if (result.delivered > limits.output || result.verified > result.delivered

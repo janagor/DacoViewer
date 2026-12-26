@@ -174,6 +174,8 @@ QString Controller::summary() const
                         .arg(state)
                         .arg(a.delivered)
                         .arg(a.verified);
+    if (a.members)
+        text += QString("   ·   %1 verified members").arg(a.members);
     if (a.blocks)
         text += QString("   ·   %1 blocks").arg(a.blocks);
     if (a.preview.size() < a.delivered)
@@ -212,6 +214,8 @@ QString Controller::detail() const
                         .arg(n.distanceBits.length());
     if (!n.text.empty())
         text += "\n" + QString::fromStdString(n.text);
+    if (n.member)
+        text += QString("\nMember %1").arg(n.member);
     if (n.sequence)
         text += QString("\nEvent %1 · block %2").arg(n.sequence).arg(n.block);
     if (n.label == "Literal")

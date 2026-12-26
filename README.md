@@ -27,3 +27,13 @@ The default analysis budget is 32 MiB of input, 16 MiB per DRL1 frame,
 64 MiB total output and a 1 MiB preview. Record retention stops at
 100,000 records or the estimated 32 MiB metadata budget. Omitted records
 are counted. The file cache holds up to 128 pages of 64 KiB each.
+
+| Format | Selection and validation with dacoexec |
+| --- | --- |
+| DRL1 | Magic, packet index, frame CRC32 and exact END |
+| zlib | Header hint, explicit override, Adler-32 and strict EOF. Preset dictionaries are unsupported. |
+| Raw DEFLATE | Explicit only. Structural completion has no integrity checksum. |
+| gzip | Magic, optional fields, per-member CRC32 and ISIZE. Concatenation is allowed. Other suffixes fail. |
+
+Decoded data can be provisional until its trailer is checked. An invalid
+second gzip member preserves the verified prefix of the first.

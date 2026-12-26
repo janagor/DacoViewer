@@ -70,7 +70,7 @@ ApplicationWindow {
             }
             ComboBox {
                 id: format
-                model: ["Detect format", "Raw bytes", "DRL1", "zlib", "Raw DEFLATE"]
+                model: ["Detect format", "Raw bytes", "DRL1", "zlib", "Raw DEFLATE", "gzip"]
                 onActivated: session.reopen(currentIndex)
             }
             Label {
