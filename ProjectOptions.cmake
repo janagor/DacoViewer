@@ -67,62 +67,18 @@ macro(DacoViewer_setup_options)
 
   DacoViewer_supports_sanitizers()
 
-  if(NOT PROJECT_IS_TOP_LEVEL OR DacoViewer_PACKAGING_MAINTAINER_MODE)
-    option(DacoViewer_ENABLE_IPO "Enable IPO/LTO" OFF)
-    option(DacoViewer_WARNINGS_AS_ERRORS "Treat Warnings As Errors" OFF)
-    option(DacoViewer_ENABLE_SANITIZER_ADDRESS "Enable address sanitizer" OFF)
-    option(DacoViewer_ENABLE_SANITIZER_LEAK "Enable leak sanitizer" OFF)
-    option(DacoViewer_ENABLE_SANITIZER_UNDEFINED "Enable undefined sanitizer" OFF)
-    option(DacoViewer_ENABLE_SANITIZER_THREAD "Enable thread sanitizer" OFF)
-    option(DacoViewer_ENABLE_SANITIZER_MEMORY "Enable memory sanitizer" OFF)
-    option(DacoViewer_ENABLE_UNITY_BUILD "Enable unity builds" OFF)
-    option(DacoViewer_ENABLE_CLANG_TIDY "Enable clang-tidy" OFF)
-    option(DacoViewer_ENABLE_CPPCHECK "Enable cpp-check analysis" OFF)
-    option(DacoViewer_ENABLE_PCH "Enable precompiled headers" OFF)
-    option(DacoViewer_ENABLE_CACHE "Enable ccache" OFF)
-  else()
-    option(DacoViewer_ENABLE_IPO "Enable IPO/LTO" ON)
-    option(DacoViewer_WARNINGS_AS_ERRORS "Treat Warnings As Errors" ON)
-    option(DacoViewer_ENABLE_SANITIZER_ADDRESS "Enable address sanitizer" ${SUPPORTS_ASAN})
-    option(DacoViewer_ENABLE_SANITIZER_LEAK "Enable leak sanitizer" OFF)
-    option(DacoViewer_ENABLE_SANITIZER_UNDEFINED "Enable undefined sanitizer" ${SUPPORTS_UBSAN})
-    option(DacoViewer_ENABLE_SANITIZER_THREAD "Enable thread sanitizer" OFF)
-    option(DacoViewer_ENABLE_SANITIZER_MEMORY "Enable memory sanitizer" OFF)
-    option(DacoViewer_ENABLE_UNITY_BUILD "Enable unity builds" OFF)
-    option(DacoViewer_ENABLE_CLANG_TIDY "Enable clang-tidy" ON)
-    option(DacoViewer_ENABLE_CPPCHECK "Enable cpp-check analysis" ON)
-    option(DacoViewer_ENABLE_PCH "Enable precompiled headers" OFF)
-    option(DacoViewer_ENABLE_CACHE "Enable ccache" ON)
-  endif()
-
-  if(NOT PROJECT_IS_TOP_LEVEL)
-    mark_as_advanced(
-      DacoViewer_ENABLE_IPO
-      DacoViewer_WARNINGS_AS_ERRORS
-      DacoViewer_ENABLE_SANITIZER_ADDRESS
-      DacoViewer_ENABLE_SANITIZER_LEAK
-      DacoViewer_ENABLE_SANITIZER_UNDEFINED
-      DacoViewer_ENABLE_SANITIZER_THREAD
-      DacoViewer_ENABLE_SANITIZER_MEMORY
-      DacoViewer_ENABLE_UNITY_BUILD
-      DacoViewer_ENABLE_CLANG_TIDY
-      DacoViewer_ENABLE_CPPCHECK
-      DacoViewer_ENABLE_COVERAGE
-      DacoViewer_ENABLE_PCH
-      DacoViewer_ENABLE_CACHE)
-  endif()
-
-  DacoViewer_check_libfuzzer_support(LIBFUZZER_SUPPORTED)
-  if(LIBFUZZER_SUPPORTED
-     AND (DacoViewer_ENABLE_SANITIZER_ADDRESS
-          OR DacoViewer_ENABLE_SANITIZER_THREAD
-          OR DacoViewer_ENABLE_SANITIZER_UNDEFINED))
-    set(DEFAULT_FUZZER ON)
-  else()
-    set(DEFAULT_FUZZER OFF)
-  endif()
-
-  option(DacoViewer_BUILD_FUZZ_TESTS "Enable fuzz testing executable" ${DEFAULT_FUZZER})
+  option(DacoViewer_ENABLE_IPO "Enable IPO/LTO" OFF)
+  option(DacoViewer_WARNINGS_AS_ERRORS "Treat Warnings As Errors" OFF)
+  option(DacoViewer_ENABLE_SANITIZER_ADDRESS "Enable address sanitizer" OFF)
+  option(DacoViewer_ENABLE_SANITIZER_LEAK "Enable leak sanitizer" OFF)
+  option(DacoViewer_ENABLE_SANITIZER_UNDEFINED "Enable undefined sanitizer" OFF)
+  option(DacoViewer_ENABLE_SANITIZER_THREAD "Enable thread sanitizer" OFF)
+  option(DacoViewer_ENABLE_SANITIZER_MEMORY "Enable memory sanitizer" OFF)
+  option(DacoViewer_ENABLE_UNITY_BUILD "Enable unity builds" OFF)
+  option(DacoViewer_ENABLE_CLANG_TIDY "Enable clang-tidy" OFF)
+  option(DacoViewer_ENABLE_CPPCHECK "Enable cpp-check analysis" OFF)
+  option(DacoViewer_ENABLE_PCH "Enable precompiled headers" OFF)
+  option(DacoViewer_ENABLE_CACHE "Enable ccache" OFF)
 
 endmacro()
 

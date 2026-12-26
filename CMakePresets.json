@@ -118,12 +118,7 @@
       "cacheVariables": {
         "CMAKE_C_COMPILER": "gcc",
         "CMAKE_CXX_COMPILER": "g++",
-        "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_AR": "gcc-ar",
-        "CMAKE_RANLIB": "gcc-ranlib",
-        "CMAKE_CXX_COMPILER_AR": "gcc-ar",
-        "CMAKE_CXX_COMPILER_RANLIB": "gcc-ranlib",
-        "DacoViewer_USER_LINKER_OPTION": "MOLD"
+        "CMAKE_BUILD_TYPE": "Debug"
       }
     },
     {
@@ -134,12 +129,7 @@
       "cacheVariables": {
         "CMAKE_C_COMPILER": "gcc",
         "CMAKE_CXX_COMPILER": "g++",
-        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
-        "CMAKE_AR": "gcc-ar",
-        "CMAKE_RANLIB": "gcc-ranlib",
-        "CMAKE_CXX_COMPILER_AR": "gcc-ar",
-        "CMAKE_CXX_COMPILER_RANLIB": "gcc-ranlib",
-        "DacoViewer_USER_LINKER_OPTION": "MOLD"
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo"
       }
     },
     {
@@ -150,12 +140,7 @@
       "cacheVariables": {
         "CMAKE_C_COMPILER": "clang",
         "CMAKE_CXX_COMPILER": "clang++",
-        "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_AR": "llvm-ar",
-        "CMAKE_RANLIB": "llvm-ranlib",
-        "CMAKE_CXX_COMPILER_AR": "llvm-ar",
-        "CMAKE_CXX_COMPILER_RANLIB": "llvm-ranlib",
-        "DacoViewer_USER_LINKER_OPTION": "LLD"
+        "CMAKE_BUILD_TYPE": "Debug"
       }
     },
     {
@@ -166,12 +151,7 @@
       "cacheVariables": {
         "CMAKE_C_COMPILER": "clang",
         "CMAKE_CXX_COMPILER": "clang++",
-        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
-        "CMAKE_AR": "llvm-ar",
-        "CMAKE_RANLIB": "llvm-ranlib",
-        "CMAKE_CXX_COMPILER_AR": "llvm-ar",
-        "CMAKE_CXX_COMPILER_RANLIB": "llvm-ranlib",
-        "DacoViewer_USER_LINKER_OPTION": "LLD"
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo"
       }
     }
   ],
