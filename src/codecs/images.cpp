@@ -84,14 +84,15 @@ void qoiImage(Source &source, Inspection &s)
     size_t i = 14;
     Offset out = 0;
     constexpr const char *names[] = { "Index", "Diff", "Luma", "Run", "RGB", "RGBA" };
-    while (i + 8 < s.bytes.size() && s.active()) {
+    auto extent = header.value_if()->pixel_bytes_;
+    while (out < extent && i < s.bytes.size() && s.active()) {
         auto code = s.number(i, 1);
         unsigned type = unsigned(code >= 254 ? code - 250 : code >> 6);
         unsigned len = type >= 4 ? type : type == 2 ? 2 : 1;
-        if (len > s.bytes.size() - 8 - i)
+        if (len > s.bytes.size() - i)
             break;
         auto next = out + image::channels(layout.order_) * (type == 3 ? 1 + code % 64 : 1);
-        if (next > header.value_if()->pixel_bytes_)
+        if (next > extent)
             break;
         if (s.field(names[type], i, len, code, 0, Kind::Packet)) {
             auto &n = a.nodes.back();
@@ -101,8 +102,17 @@ void qoiImage(Source &source, Inspection &s)
         i += len;
         out = next;
     }
-    if (i + 8 == s.bytes.size())
-        s.field("End marker", i, 8);
+    if (out == extent && i < s.bytes.size()) {
+        if (s.bytes.size() - i < 8)
+            s.field("Partial end marker", i, s.bytes.size() - i);
+        else if (s.number(i, 8, true) != 1)
+            s.field("Invalid end marker", i, 8);
+        else {
+            s.field("End marker", i, 8);
+            if (i + 8 < s.bytes.size())
+                s.field("Trailing data", i + 8, s.bytes.size() - i - 8);
+        }
+    }
     qoi::decoder decoder;
     if (!s.check(decoder.reset(caps)))
         return;

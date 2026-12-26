@@ -628,3 +628,25 @@ TEST_CASE("A leading PNG signature wins over an embedded ustar marker")
     CHECK(image.verified == 6);
     CHECK(analyze(source, Format::Tar).format == Format::Tar);
 }
+TEST_CASE("QOI end markers begin only after all declared pixels")
+{
+    for (auto size : { 22u, 26u, 31u }) {
+        auto bytes = vectorBytes("sample.qoi");
+        bytes.resize(size);
+        Memory file(bytes);
+        auto a = analyze(file);
+        REQUIRE(a.status == (size == 31 ? Status::Invalid : Status::Truncated));
+        CHECK(std::ranges::count(a.nodes, Kind::Packet, &Node::kind) == 2);
+        CHECK(a.stats.packet == 64);
+        CHECK(a.delivered == 6);
+        CHECK(fieldAt(a, "RGB", 18, 4).output == Range{ 3, 6 });
+        if (size == 31) {
+            CHECK(fieldAt(a, "End marker", 22, 8).kind == Kind::Field);
+            CHECK(fieldAt(a, "Trailing data", 30, 1).kind == Kind::Field);
+        } else {
+            CHECK(std::ranges::count(a.nodes, "End marker", &Node::label) == 0);
+            if (size == 26)
+                CHECK(fieldAt(a, "Partial end marker", 22, 4).kind == Kind::Field);
+        }
+    }
+}
