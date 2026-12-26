@@ -113,6 +113,10 @@ ApplicationWindow {
     Session {
         id: session
         objectName: "session"
+        onChanged: {
+            if (!packetCount)
+                playback.stop();
+        }
         onSelected: {
             if (selectedId !== "") {
                 tree.expandToIndex(treeIndex());
@@ -432,6 +436,7 @@ ApplicationWindow {
                     }
                     Timer {
                         id: playback
+                        objectName: "packetPlayback"
                         interval: 450
                         repeat: true
                         onTriggered: {

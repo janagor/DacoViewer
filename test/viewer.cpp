@@ -4,8 +4,14 @@
 #include <QEventLoop>
 #include <QTimer>
 
-int exerciseViewer(dacoviewer::Controller &controller)
+int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
 {
+    auto *playback = window.findChild<QObject *>("packetPlayback");
+    if (!playback)
+        return 9;
+    auto beginPlayback = [playback] {
+        return playback->setProperty("running", true) && playback->property("running").toBool();
+    };
     QTemporaryDir directory;
     auto good = QByteArray::fromHex(
             "44524c3100000000010400000002000000f1080d9b8141ff000000000000000000000000");
@@ -19,9 +25,21 @@ int exerciseViewer(dacoviewer::Controller &controller)
             return 3;
         file.close();
         auto url = QUrl::fromLocalFile(file.fileName());
-        controller.open(url);
-        controller.cancel();
-        controller.open(url);
+        if (index == 2) {
+            if (!beginPlayback())
+                return 10;
+            controller.open(url);
+            if (playback->property("running").toBool())
+                return 11;
+        } else {
+            controller.open(url);
+            if (!beginPlayback())
+                return 12;
+            controller.cancel();
+            if (playback->property("running").toBool())
+                return 13;
+            controller.open(url);
+        }
         QEventLoop loop;
         QTimer tick;
         QObject::connect(&tick, &QTimer::timeout, &loop, [&] {
@@ -30,6 +48,19 @@ int exerciseViewer(dacoviewer::Controller &controller)
         });
         tick.start(20);
         loop.exec();
+        if (index == 2) {
+            QEventLoop afterTick;
+            QTimer::singleShot(600, &afterTick, &QEventLoop::quit);
+            afterTick.exec();
+            if (!controller.selectedId().isEmpty() || controller.packetCount() != 2)
+                return 14;
+            if (!beginPlayback())
+                return 15;
+            controller.replay("8");
+            if (playback->property("running").toBool())
+                return 16;
+            loop.exec();
+        }
         if (data == good || data == multi) {
             if (controller.failed())
                 return 4;

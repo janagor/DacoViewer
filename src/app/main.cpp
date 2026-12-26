@@ -17,8 +17,8 @@ int main(int argc, char **argv)
         return 2;
 #ifdef DACOVIEWER_TEST_GUI
     if (app.arguments().contains("--test-viewer")) {
-        extern int exerciseViewer(dacoviewer::Controller &);
-        return exerciseViewer(*session);
+        extern int exerciseViewer(dacoviewer::Controller &, QObject &);
+        return exerciseViewer(*session, *engine.rootObjects().first());
     }
 #endif
     if (argc > 1 && !app.arguments().at(1).startsWith("--"))
