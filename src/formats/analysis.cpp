@@ -7,6 +7,7 @@ void scanDrl(Source &, Analysis &, const Limits &, std::stop_token);
 #ifdef DACOVIEWER_CODEC
 void decodeDrl(Source &, Analysis &, const Limits &, std::stop_token);
 void decodeZlib(Source &, Analysis &, const Limits &, std::stop_token);
+void decodeGzip(Source &, Analysis &, const Limits &, std::stop_token);
 void decodeDeflate(Source &, Analysis &, const Limits &, std::stop_token);
 void reconcile(Analysis &a)
 {
@@ -88,6 +89,10 @@ void inspectZlib(Source &source, Analysis &a, const Limits &limits,
     decodeZlib(source, a, limits, stop);
 #endif
 }
+bool gzipHeader(std::span<const Byte> bytes)
+{
+    return bytes.size() >= 2 && bytes[0] == Byte{ 31 } && bytes[1] == Byte{ 139 };
+}
 bool drl(std::span<const Byte> bytes)
 {
     return bytes.size() >= 4 && std::memcmp(bytes.data(), "DRL1", 4) == 0;
@@ -103,8 +108,10 @@ std::span<const Descriptor> formats()
         { Format::Drl, "DRL1", drl, inspectDrl },
         { Format::Zlib, "zlib", zlibHeader, inspectZlib },
 #ifdef DACOVIEWER_CODEC
+        { Format::Gzip, "gzip", gzipHeader, decodeGzip },
         { Format::Deflate, "DEFLATE", [](std::span<const Byte>) { return false; }, decodeDeflate },
 #else
+        { Format::Gzip, "gzip", gzipHeader, nullptr },
         { Format::Deflate, "DEFLATE", [](std::span<const Byte>) { return false; }, nullptr },
 #endif
         { Format::Raw, "Raw", [](std::span<const Byte>) { return true; }, raw }

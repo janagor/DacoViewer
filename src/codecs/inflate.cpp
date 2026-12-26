@@ -141,3 +141,41 @@ void decodeZlib(Source &s, Analysis &a, const Limits &l, std::stop_token stop)
     inflate<dacoexec::zlib::decoder>(s, a, l, stop);
 }
 } // namespace dacoviewer
+namespace dacoviewer {
+void decodeGzip(Source &s, Analysis &a, const Limits &l, std::stop_token stop)
+{
+    static_assert(dacoexec::gzip::decoder_revision == 1);
+    inflate<dacoexec::gzip::decoder>(s, a, l, stop);
+    for (auto &node : a.nodes) {
+        if (node.label != "Filename" && node.label != "Comment" && node.label != "Extra"
+            && node.label != "Metadata")
+            continue;
+        if (stop.stop_requested())
+            return a.fail(Status::Cancelled, "Cancelled");
+        Byte data[64]{ };
+        auto count = std::min<Offset>(64, node.bits.length() / 8);
+        auto bytes = std::span(data).first(size_t(count));
+        if (s.read(node.bits.begin / 8, bytes).status != ReadStatus::Ready)
+            return a.fail(Status::Io, "Metadata read failed");
+        constexpr char digits[] = "0123456789abcdef";
+        std::string text;
+        for (auto byte : bytes) {
+            auto value = std::to_integer<unsigned>(byte);
+            if (value >= 32 && value <= 126 && value != '\\')
+                text += char(value);
+            else {
+                text += "\\x";
+                text += digits[value / 16];
+                text += digits[value % 16];
+            }
+        }
+        if (count * 8 < node.bits.length())
+            text += "…";
+        if (a.extraMetadata + text.size() + a.nodes.size() * (sizeof(Node) + 160) <= l.metadata) {
+            a.extraMetadata += text.size();
+            node.text = std::move(text);
+        } else
+            ++a.omitted;
+    }
+}
+} // namespace dacoviewer

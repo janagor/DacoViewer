@@ -367,3 +367,36 @@ TEST_CASE("dynamic table widths survive callbacks")
     CHECK(widths);
 }
 #endif
+#ifdef DACOVIEWER_CODEC
+namespace {
+Bytes gzipMember()
+{
+    return bytes({ 31,  139, 8,   30, 0,  0,   0,   0,   2,   255, 2,   0, 65,  66,  110,
+                   97,  109, 101, 0,  99, 111, 109, 109, 101, 110, 116, 0, 212, 187, 115,
+                   116, 116, 116, 4,  0,  241, 8,   13,  155, 4,   0,   0, 0 });
+}
+} // namespace
+TEST_CASE("gzip optional fields include header terminators")
+{
+    auto data = gzipMember();
+    Memory source(data);
+    auto result = analyze(source);
+    CHECK(result.format == Format::Gzip);
+    REQUIRE(result.status == Status::Complete);
+    bool found = false;
+    for (auto &node : result.nodes)
+        if (node.label == "Filename") {
+            found = true;
+            CHECK(node.bits == Range{ 112, 152 });
+            CHECK(node.text == "name\\x00");
+        }
+    CHECK(found);
+    for (size_t n = 2; n < 29; ++n) {
+        Memory partial(Bytes(data.begin(), data.begin() + n));
+        CHECK(analyze(partial).status != Status::Complete);
+    }
+    data[3] = Byte{ 255 };
+    Memory bad(data);
+    CHECK(analyze(bad).status == Status::Invalid);
+}
+#endif
