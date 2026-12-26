@@ -126,6 +126,13 @@ ApplicationWindow {
                 textFormat: Text.PlainText
                 text: session.name
             }
+            CheckBox {
+                text: "512 MiB"
+                checked: false
+                ToolTip.visible: hovered
+                ToolTip.text: "Allow 512 MiB each of input and output"
+                onToggled: session.large(checked, format.currentIndex)
+            }
             Button {
                 text: "Statistics"
                 enabled: !!session.name && !session.busy

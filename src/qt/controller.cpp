@@ -2,6 +2,12 @@
 #include <QFileInfo>
 #include <algorithm>
 namespace dacoviewer {
+void Controller::large(bool enabled, int mode)
+{
+    m_limits.input = enabled ? 512ULL << 20 : 32ULL << 20;
+    m_limits.output = enabled ? 512ULL << 20 : 64ULL << 20;
+    reopen(mode);
+}
 void Controller::packet(int index)
 {
     if (index >= 0 && size_t(index) < m_packets.size())
@@ -75,8 +81,8 @@ void Controller::open(QUrl path, int mode)
     m_busy = path.isLocalFile();
     m_message = m_busy ? "Reading local file…" : "Select a local file";
     if (m_busy)
-        m_worker.open(
-                { m_generation, QFileInfo(path.toLocalFile()).filesystemFilePath(), Format(mode) });
+        m_worker.open({ m_generation, QFileInfo(path.toLocalFile()).filesystemFilePath(),
+                        Format(mode), m_limits });
     else
         m_worker.cancel();
     emit changed();

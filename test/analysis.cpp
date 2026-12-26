@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <dacoviewer/analysis.h>
 
@@ -458,4 +459,25 @@ TEST_CASE("disjoint wire populations and entropy")
 #else
     CHECK_FALSE(result.stats.ratio());
 #endif
+}
+TEST_CASE("explicit input budget streams beyond the initial cap")
+{
+    struct Generated final : Source
+    {
+        size_t peak = 0;
+        Offset size() const override { return (32ULL << 20) + 1; }
+        Read read(Offset at, std::span<Byte> target) override
+        {
+            if (at > size() || target.size() > size() - at)
+                return { ReadStatus::Error };
+            peak = std::max(peak, target.size());
+            std::ranges::fill(target, Byte{ 42 });
+            return { ReadStatus::Ready, target.size() };
+        }
+    } source;
+    Limits limits;
+    limits.input = source.size();
+    auto result = analyze(source, Format::Raw, limits);
+    CHECK(result.stats.wire.count == source.size());
+    CHECK(source.peak <= 65536);
 }

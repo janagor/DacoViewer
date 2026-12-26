@@ -47,6 +47,7 @@ public:
             open(m_path, mode);
     }
     Q_INVOKABLE void cancel();
+    Q_INVOKABLE void large(bool enabled, int mode);
     Q_INVOKABLE void choose(QString id);
     Q_INVOKABLE void chooseIndex(QModelIndex index)
     {
@@ -75,6 +76,7 @@ private:
     std::vector<Offset> m_packets;
     QStringList m_alternatives;
     QUrl m_path;
+    Limits m_limits;
     Worker m_worker;
     QTimer m_timer;
     Structure m_tree;
