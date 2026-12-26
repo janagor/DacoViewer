@@ -43,20 +43,29 @@ void inspectDrl(Source &source, Analysis &a, const Limits &limits, StopToken sto
     reconcile(a);
 #endif
 }
+size_t Analysis::remainingRecords(const Limits &limits, size_t extra) const
+{
+    if (extraMetadata > limits.metadata || extra > limits.metadata - extraMetadata)
+        return 0;
+    auto bytes = limits.metadata - size_t(extraMetadata) - extra;
+    auto cap = std::min(limits.records, bytes / (sizeof(Node) + 160));
+    return cap > nodes.size() ? cap - nodes.size() : 0;
+}
+void Analysis::omit(Offset sequence, Offset count)
+{
+    omitted += count;
+    if (count && sequence && (!firstOmitted || sequence < firstOmitted))
+        firstOmitted = sequence;
+}
 Offset Analysis::add(Node node, const Limits &limits)
 {
-    if (limits.detailFrom && node.bits.end <= *bitCount(limits.detailFrom)) {
-        ++omitted;
+    const auto extra = node.widths.size() + node.text.size();
+    if ((limits.detailFrom && node.bits.end <= *bitCount(limits.detailFrom))
+        || !remainingRecords(limits, extra)) {
+        omit(node.sequence);
         return 0;
     }
-    if (nodes.size() >= limits.records
-        || extraMetadata + node.widths.size() + node.text.size() > limits.metadata
-        || nodes.size() >= (limits.metadata - extraMetadata - node.widths.size() - node.text.size())
-                        / (sizeof(Node) + 160)) {
-        ++omitted;
-        return 0;
-    }
-    extraMetadata += node.widths.size() + node.text.size();
+    extraMetadata += extra;
     node.id = nodes.size() + 1;
     nodes.push_back(node);
     return node.id;

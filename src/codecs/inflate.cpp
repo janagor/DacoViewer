@@ -110,22 +110,24 @@ void inflate(Source &source, Analysis &a, const Limits &limits, StopToken stop)
 #ifndef __EMSCRIPTEN__
     collector->stop = stop;
 #endif
-    collector->remaining = std::min(limits.records, limits.metadata / (sizeof(Node) + 160));
     drive(source, a, limits, stop, *codec,
           [&](auto input, bool final, auto output, unsigned quota) {
               if (!limits.observe)
                   return codec->step(input, final, output, std::min(quota, 16u));
               collector->count = 0;
-              if (limits.detailFrom)
-                  collector->remaining = a.nodes.size() < limits.records ? SIZE_MAX : 0;
+              // Replay skips early events after translation. Keep walking past
+              // those until either retention bound is actually reached.
+              const auto remaining = a.remainingRecords(limits);
+              collector->remaining = limits.detailFrom && remaining ? SIZE_MAX : remaining;
               auto result = codec->step(input, final, output, std::min(quota, 16u), *collector);
               for (size_t i = 0; i < collector->count; ++i)
                   translator.append(collector->entries[i].event, a, limits);
               return result;
           });
     auto observation = codec->observation();
-    a.omitted += observation.omitted_ + (collector->dropped ? 1 : 0);
-    a.firstOmitted = collector->dropped ? collector->dropped : observation.first_omitted_;
+    if (collector->dropped)
+        a.omit(collector->dropped);
+    a.omit(observation.first_omitted_, observation.omitted_);
     if (observation.error_) {
         auto cancelled = a.status == Status::Cancelled;
         codecError(a, *observation.error_);
@@ -191,7 +193,7 @@ void decodeGzip(Source &s, Analysis &a, const Limits &l, StopToken stop)
             a.extraMetadata += text.size();
             node.text = std::move(text);
         } else
-            ++a.omitted;
+            a.omit(node.sequence);
     }
 }
 } // namespace dacoviewer

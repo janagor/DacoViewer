@@ -743,3 +743,35 @@ TEST_CASE("failed decoder step still delivers earlier verified bytes")
     CHECK(result.stats.plain.count == 4);
 }
 #endif
+
+#ifdef DACOVIEWER_CODEC
+TEST_CASE("trace omissions preserve the first skipped sequence through replay and suppression")
+{
+    Memory wire(wrapped());
+    Limits limits;
+    limits.records = 3;
+    auto fullHeader = analyze(wire, Format::Zlib, limits);
+    REQUIRE(fullHeader.status == Status::Complete);
+    CHECK(fullHeader.nodes.size() == 3);
+    CHECK(fullHeader.firstOmitted == 1);
+    CHECK(fullHeader.omitted > 1);
+
+    limits = { };
+    limits.detailFrom = 7;
+    auto late = analyze(wire, Format::Zlib, limits);
+    REQUIRE(late.status == Status::Complete);
+    CHECK(late.omitted > 0);
+    CHECK(late.firstOmitted == 1);
+
+    limits.detailFrom = 2;
+    limits.metadata = sizeof(Node) + 160;
+    limits.quota = 1;
+    auto tiny = analyze(wire, Format::Zlib, limits);
+    REQUIRE(tiny.status == Status::Complete);
+    CHECK(tiny.nodes.size() == 1);
+    CHECK(tiny.remainingRecords(limits) == 0);
+    CHECK(tiny.firstOmitted == 1);
+    CHECK(tiny.verified == 4);
+    CHECK(tiny.omitted > late.omitted);
+}
+#endif
