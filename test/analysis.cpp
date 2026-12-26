@@ -44,7 +44,8 @@ TEST_CASE("DRL1 frame envelope")
     auto data = example();
     CHECK(inspect(data).expected == 4);
     for (size_t n = 0; n < data.size(); ++n)
-        CHECK(inspect(Bytes(data.begin(), data.begin() + n)).status == Status::Truncated);
+        CHECK(inspect(Bytes(data.begin(), data.begin() + std::ptrdiff_t(n))).status
+              == Status::Truncated);
     data[8] = Byte{ 3 };
     CHECK(inspect(data).status == Status::Invalid);
     data[8] = Byte{ 0 };
@@ -393,7 +394,7 @@ TEST_CASE("gzip optional fields include header terminators")
         }
     CHECK(found);
     for (size_t n = 2; n < 29; ++n) {
-        Memory partial(Bytes(data.begin(), data.begin() + n));
+        Memory partial(Bytes(data.begin(), data.begin() + std::ptrdiff_t(n)));
         CHECK(analyze(partial).status != Status::Complete);
     }
     data[3] = Byte{ 255 };
@@ -418,7 +419,7 @@ TEST_CASE("gzip member boundaries and verified prefixes")
     auto capped = analyze(valid, Format::Auto, limits);
     CHECK(capped.status == Status::Limit);
     CHECK(capped.verified == 4);
-    for (auto tail : { 4, 8 }) {
+    for (auto tail : { 4u, 8u }) {
         auto corrupt = two;
         corrupt[corrupt.size() - tail] ^= Byte{ 1 };
         Memory bad(corrupt);
