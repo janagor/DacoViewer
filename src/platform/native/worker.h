@@ -22,6 +22,8 @@ public:
 
 private:
     void run(std::stop_token shutdown);
+    void stopLocked();
+    bool m_release = false;
     bool publish(Reply reply, std::stop_token stop);
     std::mutex m_mutex;
     std::condition_variable_any m_wake;

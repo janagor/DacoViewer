@@ -11,16 +11,21 @@ Worker::~Worker()
 void Worker::cancel()
 {
     std::lock_guard lock(m_mutex);
+    stopLocked();
+    m_release = true;
+    m_wake.notify_all();
+}
+void Worker::stopLocked()
+{
     m_stop.request_stop();
     m_job.reset();
     m_requests.clear();
     m_results.clear();
-    m_wake.notify_all();
 }
 void Worker::open(Job job)
 {
-    cancel();
     std::lock_guard lock(m_mutex);
+    stopLocked();
     m_stop = std::stop_source();
     m_job = std::move(job);
     m_wake.notify_all();
@@ -59,9 +64,15 @@ void Worker::run(std::stop_token shutdown)
     Offset generation = 0;
     while (!shutdown.stop_requested()) {
         std::unique_lock lock(m_mutex);
-        m_wake.wait(lock, shutdown, [this] { return m_job || !m_requests.empty(); });
+        m_wake.wait(lock, shutdown, [this] { return m_release || m_job || !m_requests.empty(); });
         if (shutdown.stop_requested())
             return;
+        if (std::exchange(m_release, false)) {
+            lock.unlock();
+            source.reset();
+            generation = 0;
+            continue;
+        }
         auto stop = m_stop.get_token();
         auto job = std::exchange(m_job, { });
         std::pair<Offset, Offset> request{ };

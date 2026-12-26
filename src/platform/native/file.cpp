@@ -36,8 +36,9 @@ public:
     bool valid() const override
     {
         std::error_code error;
-        return m_ok = m_ok && fs::file_size(m_path, error) == m_size && !error
+        m_ok = m_ok && fs::file_size(m_path, error) == m_size && !error
                 && fs::last_write_time(m_path, error) == m_stamp && !error;
+        return m_ok;
     }
     Read read(Offset offset, std::span<Byte> target) override
     {

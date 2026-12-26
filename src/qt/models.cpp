@@ -76,10 +76,17 @@ void ByteRows::accept(PageReply reply)
 {
     if (reply.generation != m_generation)
         return;
+    const bool saturated = m_requested.size() >= 4;
     m_requested.remove(reply.offset);
     if (m_cache.size() >= 8)
         m_cache.erase(m_cache.begin());
     m_cache.insert_or_assign(reply.offset, std::move(reply.data));
+    // A scroll may have reached a missing page while all request slots
+    // were in use. Let visible delegates retry as soon as one is free.
+    if (saturated) {
+        refresh();
+        return;
+    }
     if (reply.offset >= m_base && reply.offset - m_base < window) {
         auto first = int((reply.offset - m_base) / columns);
         if (first < rowCount())
@@ -147,6 +154,11 @@ void ByteRows::refresh()
 {
     if (rowCount())
         emit dataChanged(index(0), index(rowCount() - 1), { Qt::UserRole });
+}
+void ByteRows::retryPages()
+{
+    m_requested.clear();
+    refresh();
 }
 void ByteRows::select(const Node *node)
 {

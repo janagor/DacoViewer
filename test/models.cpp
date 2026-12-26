@@ -35,6 +35,20 @@ int main(int argc, char **argv)
         return 4;
     tree.reset({ });
     input.reset(3, 0);
+    ByteRows scrolling;
+    scrolling.reset(1, 1ULL << 30);
+    QSignalSpy missing(&scrolling, &ByteRows::missing);
+    QSignalSpy refresh(&scrolling, &ByteRows::dataChanged);
+    for (int i = 0; i < 5; ++i)
+        scrolling.data(scrolling.index(i * 8192), Qt::UserRole);
+    if (missing.size() != 4 || scrolling.reveal(1ULL << 27) != 0)
+        return 20;
+    scrolling.accept({ 1, 0, Bytes(65536) });
+    if (refresh.size() != 1)
+        return 21;
+    scrolling.data(scrolling.index(0), Qt::UserRole);
+    if (missing.size() != 5)
+        return 22;
     Controller controller;
     auto path = QStringLiteral("controller-測試.drl");
     QFile file(path);

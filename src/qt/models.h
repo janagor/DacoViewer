@@ -31,6 +31,7 @@ public:
     explicit ByteRows(bool decoded = false) : m_decoded(decoded) { }
     void reset(Offset generation, Offset size, Snapshot snapshot = { });
     void accept(PageReply reply);
+    void retryPages();
     void select(const Node *node);
     int rowCount(const QModelIndex &parent = { }) const override;
     QVariant data(const QModelIndex &index, int role) const override;

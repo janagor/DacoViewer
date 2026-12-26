@@ -18,12 +18,13 @@ QStringList Controller::experiments() const
 }
 void Controller::compare()
 {
-    if (m_busy || !m_snapshot)
+    if (!canCompare())
         return;
     m_busy = true;
     Job job{ m_generation, { }, Format::Raw, m_limits, m_generation };
     job.compare = true;
     m_worker.open(std::move(job));
+    m_input.retryPages();
     emit changed();
 }
 void Controller::inspectCandidate(int index)
