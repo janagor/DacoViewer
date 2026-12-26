@@ -791,3 +791,42 @@ TEST_CASE("literal-heavy encoding reports partial framing after trace suppressio
     CHECK(candidate.framing + candidate.unknown <= candidate.wire.size() * 8);
 }
 #endif
+
+#ifdef DACOVIEWER_CODEC
+TEST_CASE("empty stored packets cannot inherit integrity from a verified prefix")
+{
+    const auto stored = bytes({ 1, 0, 0, 255, 255 });
+    auto checkEmpty = [](const Analysis &result, Offset position) {
+        auto packet = std::ranges::find_if(result.nodes, [position](const Node &node) {
+            return node.kind == Kind::Packet && node.label == "Stored"
+                    && node.output == Range{ position, position };
+        });
+        REQUIRE(packet != result.nodes.end());
+        CHECK_FALSE(packet->verified);
+    };
+
+    Memory raw(stored);
+    auto unchecked = analyze(raw, Format::Deflate);
+    REQUIRE(unchecked.status == Status::Complete);
+    CHECK(unchecked.verified == 0);
+    checkEmpty(unchecked, 0);
+
+    // Empty Adler-32 is 1. This trailer incorrectly claims zero.
+    Memory zlib(bytes({ 0x78, 0x9c, 1, 0, 0, 255, 255, 0, 0, 0, 0 }));
+    auto corrupt = analyze(zlib);
+    REQUIRE(corrupt.status == Status::Integrity);
+    checkEmpty(corrupt, 0);
+
+    // The second gzip member has no output and an invalid CRC32 of 1.
+    auto data = gzipMember();
+    auto second =
+            bytes({ 31, 139, 8, 0, 0, 0, 0, 0, 2, 255, 1, 0, 0, 255, 255, 1, 0, 0, 0, 0, 0, 0, 0 });
+    data.insert(data.end(), second.begin(), second.end());
+    Memory gzip(std::move(data));
+    auto partial = analyze(gzip);
+    REQUIRE(partial.status == Status::Integrity);
+    REQUIRE(partial.members == 1);
+    REQUIRE(partial.verified == 4);
+    checkEmpty(partial, 4);
+}
+#endif

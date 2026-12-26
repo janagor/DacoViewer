@@ -137,7 +137,8 @@ void inflate(Source &source, Analysis &a, const Limits &limits, StopToken stop)
     if (collector->invalid)
         a.fail(Status::Internal, "Unexpected decoder event sequence");
     for (auto &node : a.nodes)
-        if (node.kind == Kind::Packet && node.output.end <= a.verified)
+        if (node.kind == Kind::Packet && node.output.begin < node.output.end
+            && node.output.end <= a.verified)
             node.verified = true;
 }
 } // namespace
