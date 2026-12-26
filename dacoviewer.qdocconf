@@ -1,0 +1,6 @@
+project = DacoViewer
+description = DacoViewer engine API
+outputdir = out/doc
+headerdirs = include
+sourcedirs = src/core
+includepaths = -Iinclude
