@@ -186,10 +186,13 @@ Analysis analyze(Source &source, Format format, const Limits &limits, StopToken 
         && result.status != Status::Pending)
         summarize(source, result, limits, stop);
     if (!source.valid()) {
-        result.verified = 0;
-        result.preview.clear();
-        result.nodes.clear();
-        result.fail(Status::Io, "Source changed");
+        // The size and every derived count belong to the invalidated file.
+        // Leave no pageable extent or verified prefix in the replacement.
+        Analysis invalid;
+        invalid.generation = generation;
+        invalid.format = result.format;
+        invalid.fail(Status::Io, "Source changed");
+        return invalid;
     }
     return result;
 }

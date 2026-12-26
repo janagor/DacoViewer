@@ -830,3 +830,58 @@ TEST_CASE("empty stored packets cannot inherit integrity from a verified prefix"
     checkEmpty(partial, 4);
 }
 #endif
+
+TEST_CASE("a source invalidated after reading discards all derived analysis")
+{
+    class Changed final : public Source
+    {
+    public:
+        explicit Changed(Bytes data) : m_source(std::move(data)) { }
+        Offset size() const override { return m_source.size(); }
+        Read read(Offset at, std::span<Byte> target) override
+        {
+            auto result = m_source.read(at, target);
+            m_read |= result.count != 0;
+            return result;
+        }
+        bool valid() const override { return !m_read; }
+
+    private:
+        Memory m_source;
+        bool m_read = false;
+    };
+
+    auto verify = [](Bytes data, Format format) {
+        Changed source(std::move(data));
+        REQUIRE(source.valid());
+        auto result = analyze(source, Format::Auto, { }, { }, 42);
+        REQUIRE(result.generation == 42);
+        CHECK(result.format == format);
+        REQUIRE(result.status == Status::Io);
+        CHECK(result.diagnostic == "Source changed");
+        CHECK(result.size == 0);
+        CHECK(result.nodes.empty());
+        CHECK(result.restarts.empty());
+        CHECK(result.preview.empty());
+        CHECK(result.stats.wire.count == 0);
+        CHECK(result.stats.plain.count == 0);
+        CHECK(result.stats.framing == 0);
+        CHECK(result.stats.packet == 0);
+        CHECK(result.stats.unknown == 0);
+        CHECK(result.frames == 0);
+        CHECK(result.expected == 0);
+        CHECK(result.validatedFrames == 0);
+        CHECK(result.members == 0);
+        CHECK(result.blocks == 0);
+        CHECK(result.consumed == 0);
+        CHECK(result.logicalBits == 0);
+        CHECK(result.reserved == 0);
+        CHECK(result.decoded == 0);
+        CHECK(result.delivered == 0);
+        CHECK(result.verified == 0);
+    };
+    verify(example(), Format::Drl);
+#ifdef DACOVIEWER_CODEC
+    verify(gzipMember(), Format::Gzip);
+#endif
+}

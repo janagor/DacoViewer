@@ -324,6 +324,8 @@ QString Controller::summary() const
     if (!m_snapshot)
         return m_message;
     const auto &a = *m_snapshot;
+    if (a.status == Status::Io)
+        return QString::fromStdString(a.diagnostic);
     QString format;
     for (auto &entry : formats())
         if (entry.format == a.format)
