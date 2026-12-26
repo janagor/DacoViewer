@@ -50,7 +50,7 @@ struct Node
 {
     Offset id = 0, parent = 0;
     Kind kind = Kind::Field;
-    std::string_view label;
+    std::string label;
     Range bits;
     Offset value = 0;
     Range output{ };

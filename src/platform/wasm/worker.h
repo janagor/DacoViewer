@@ -15,6 +15,11 @@ public:
     void cancel();
     bool page(Offset, Offset);
     std::optional<Reply> poll();
+
+private:
+    std::shared_ptr<Analysis> m_pending;
+    Offset m_generation = 0;
+    Bytes m_buffer = Bytes(65536);
 };
 } // namespace dacoviewer
 #endif

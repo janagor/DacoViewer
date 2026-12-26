@@ -520,3 +520,24 @@ TEST_CASE("native encoders verify bounded round trips")
     }
 }
 #endif
+
+#include "../src/platform/wasm/protocol.h"
+TEST_CASE("browser wire protocol preserves wide coordinates and rejects short records")
+{
+    Node node;
+    node.id = 42;
+    node.bits = { 9007199254740993ULL, 9007199254740997ULL };
+    node.label = "test";
+    protocol::Writer writer;
+    protocol::record(writer, node);
+    Node decoded;
+    protocol::Reader reader{ writer.bytes };
+    protocol::record(reader, decoded);
+    REQUIRE(reader.done());
+    CHECK(decoded.bits == node.bits);
+    CHECK(decoded.label == node.label);
+    writer.bytes.pop_back();
+    protocol::Reader shortRead{ writer.bytes };
+    protocol::record(shortRead, decoded);
+    CHECK_FALSE(shortRead.done());
+}

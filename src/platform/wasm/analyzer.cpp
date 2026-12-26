@@ -1,3 +1,4 @@
+#include "protocol.h"
 #include <dacoviewer/analysis.h>
 #include <emscripten.h>
 #include <algorithm>
@@ -78,5 +79,46 @@ EMSCRIPTEN_KEEPALIVE unsigned delivered()
 EMSCRIPTEN_KEEPALIVE unsigned verified()
 {
     return current ? unsigned(current->verified) : 0;
+}
+}
+
+namespace {
+protocol::Writer message;
+}
+extern "C" {
+EMSCRIPTEN_KEEPALIVE const Byte *address()
+{
+    return message.bytes.data();
+}
+EMSCRIPTEN_KEEPALIVE unsigned packet(int index)
+{
+    if (!current)
+        return 0;
+    auto &a = *current;
+    auto &out = message;
+    out.bytes.clear();
+    auto nodes = (a.nodes.size() + protocol::batchSize - 1) / protocol::batchSize;
+    auto previews = (a.preview.size() + protocol::maxBytes - 1) / protocol::maxBytes;
+    if (index == 0) {
+        protocol::header(out, a);
+        return int(protocol::Type::Header) + 1;
+    }
+    size_t slot = unsigned(index - 1);
+    if (slot < nodes) {
+        auto start = slot * protocol::batchSize;
+        for (size_t i = start; i < std::min(a.nodes.size(), start + protocol::batchSize); ++i)
+            protocol::record(out, a.nodes[i]);
+        return int(protocol::Type::Records) + 1;
+    }
+    if (slot - nodes < previews) {
+        auto start = (slot - nodes) * protocol::maxBytes;
+        out.raw(a.preview.data() + start, std::min(protocol::maxBytes, a.preview.size() - start));
+        return int(protocol::Type::Preview) + 1;
+    }
+    return int(protocol::Type::Complete) + 1;
+}
+EMSCRIPTEN_KEEPALIVE unsigned packetSize()
+{
+    return message.bytes.size();
 }
 }
