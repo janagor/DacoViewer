@@ -22,6 +22,22 @@ addEventListener("message", ({data}) => {
         fault = data.file.name;
         calls = 0;
         failAt = fault === "first" ? 1 : fault === "later" ? 2 : 0;
+        if (fault === "sparse") {
+            // Insert a virtual hole after the BigTIFF header. Keep the real
+            // worker reader, Blob slicing, protocol and Qt picker in the test.
+            const file = data.file, gap = 2 ** 32, slice = file.slice.bind(file);
+            Object.defineProperty(file, "size", {value:gap + file.size});
+            file.slice = (start, end) => {
+                end = Math.min(file.size, end);
+                if (end - start > 65536) throw new RangeError();
+                const parts = [];
+                if (start < 16) parts.push(slice(start, Math.min(end, 16)));
+                const zeros = Math.min(end, gap + 16) - Math.max(start, 16);
+                if (zeros > 0) parts.push(new Uint8Array(zeros));
+                if (end > gap + 16) parts.push(slice(Math.max(16, start - gap), end - gap));
+                return new Blob(parts);
+            };
+        }
         if (fault === "size")
             Object.defineProperty(data.file, "size", {value:2**53});
     }
@@ -255,6 +271,15 @@ def faults(browser, url):
     page.wait_for_timeout(200)
     page.mouse.click(503, 653)
     check_selection(page, True)
+    wide = bytearray((Path(__file__).parent / "corpus" / "wide.tif").read_bytes())
+    for pos in (8, 164, 324, 344):
+        wide[pos+3] = 1
+    pick(page, "sparse", bytes(wide))
+    page.wait_for_function("report.done", timeout=15000)
+    report = page.evaluate("report")
+    header = bytes(report["parts"][0][1])
+    assert struct.unpack_from("<QII", header) == (2**32 + len(wide), 13, 0)
+    assert [bytes(buf) for k, buf in report["parts"] if k == 3] == [bytes.fromhex("ff0000") * 2]
     page.close()
 
     failed = browser.new_page(viewport={"width": 1400, "height": 920})
@@ -460,6 +485,18 @@ def run(engine, url):
             framing, packets, unknown, wire_size = struct.unpack_from("<QQQQ", header, offset + 8)
             assert framing + packets + unknown == wire_size * 8 == len(data) * 8, name
             assert 0 < report["metrics"]["heap"] <= 128 << 20
+    for name, fmt, unit, width, height in (("large.png", 11, 0, 4096, 2160),
+                                           ("mixed.tif", 13, 2, 4096, 1440),
+                                           ("mixed.tif", 13, 3, 3000, 1100)):
+        generation += 1
+        data = (corpus_root / name).read_bytes()
+        page.evaluate("openProbe", [list(data), fmt, str(generation),
+                                    [unit, 4096, 3, 0, 2, -1, -1]])
+        report, *values = result()
+        assert values == [fmt, 7, 0, 0], (name, unit, values)
+        header = bytes(report["parts"][0][1])
+        assert struct.unpack_from("<IIIII", header, 128) == (unit, width, height, 0, 0)
+        assert any(k == 2 for k, _ in report["parts"])
     print("Expanded corpus passed", len(samples))
     # The second solid entry follows an 8 MiB prefix. Allow the worker
     # to enter folder decoding before cancelling and replacing the session.
