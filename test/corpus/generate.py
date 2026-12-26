@@ -79,6 +79,8 @@ def generate():
     tarbytes[1024+148:1024+156] = b' ' * 8
     tarbytes[1024+148:1024+156] = b'%06o\0 ' % sum(tarbytes[1024:1536])
     Path('override.tar').write_bytes(tarbytes)
+    trailing = tarfile.TarInfo.create_pax_global_header({'mtime': '42'})
+    Path('global.tar').write_bytes(tarbytes[:2048] + trailing + bytes(1024))
     Path('wrapped.tgz').write_bytes(gzip.compress(tarbytes, mtime=0))
     Path('wrapped.tbz').write_bytes(bz2.compress(tarbytes))
     with tarfile.open('empty.tar', 'w', format=tarfile.USTAR_FORMAT) as tar:

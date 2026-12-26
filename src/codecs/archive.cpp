@@ -160,14 +160,17 @@ struct TarFields
         field("Header checksum", at + 148, 8, octal(at + 148, 8), id, Kind::Integrity);
         field("Type", at + 156, 1, s.number(at + 156, 1), id);
     }
-    void extensions(size_t at, size_t end)
+    size_t extensions(size_t at, size_t end)
     {
         while (at + 512 <= end && s.active()) {
+            auto type = s.number(at + 156, 1);
+            if (type != 'g' && type != 'x')
+                break;
             auto n = octal(at + 124, 12);
             if (n > end - at - 512)
-                return;
-            auto id = field(s.number(at + 156, 1) == 'g' ? "Global pax" : "Local pax", at, 512 + n,
-                            n, 0, Kind::Scope);
+                return end;
+            auto id =
+                    field(type == 'g' ? "Global pax" : "Local pax", at, 512 + n, n, 0, Kind::Scope);
             header(at, id, true);
             at += 512;
             auto last = at + size_t(n);
@@ -176,7 +179,7 @@ struct TarFields
                 size_t len = 0;
                 auto result = std::from_chars(first, first + (last - at), len);
                 if (result.ec != std::errc{ } || len > last - at || len < 3)
-                    return;
+                    return end;
                 auto line = Wire(s.bytes).subspan(at, len - 1);
                 field("pax attribute", at, len, len, id, Kind::Field, escaped(line));
                 at += len;
@@ -186,6 +189,7 @@ struct TarFields
                 field("pax padding", at, pad, pad, id);
             at += pad;
         }
+        return at;
     }
 };
 void inspectTar(Inspection &s)
@@ -220,7 +224,12 @@ void inspectTar(Inspection &s)
             return;
         }
         if (*next.value_if() == tar::status::done) {
-            fields.field("End markers and padding", after, s.bytes.size() - after);
+            // A global pax record need not be followed by a regular entry.
+            after = fields.extensions(size_t(after), s.bytes.size());
+            if (!s.active())
+                return;
+            if (after < s.bytes.size())
+                fields.field("End markers and padding", after, s.bytes.size() - after);
             if (l.unit) {
                 a.status = Status::Complete;
                 if (!raw)

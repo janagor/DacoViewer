@@ -913,3 +913,17 @@ TEST_CASE("FLAC acceptance retains a checked 24 bit prefix on a truncated variab
     CHECK(partial.verified == 48);
     CHECK(std::ranges::equal(partial.preview, std::span(full.preview).first(48)));
 }
+TEST_CASE("A trailing global pax record precedes the TAR end markers")
+{
+    Limits l;
+    l.unit = 1;
+    auto a = inspectBytes(vectorBytes("global.tar"), Format::Tar, l);
+    REQUIRE(a.status == Status::Complete);
+    CHECK(a.members == 1);
+    CHECK(a.delivered == 4);
+    CHECK(a.verified == 0);
+    CHECK(fieldAt(a, "Global pax", 2048, 524).kind == Kind::Scope);
+    CHECK(fieldAt(a, "pax attribute", 2560, 12).text.starts_with("12 mtime=42"));
+    CHECK(fieldAt(a, "pax padding", 2572, 500).value == 500);
+    CHECK(fieldAt(a, "End markers and padding", 3072, 1024).kind == Kind::Field);
+}
