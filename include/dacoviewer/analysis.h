@@ -1,0 +1,80 @@
+#ifndef DACOVIEWER_ANALYSIS_H
+#define DACOVIEWER_ANALYSIS_H
+#include <dacoviewer/cursor.h>
+#include <deque>
+#include <stop_token>
+#include <string>
+#include <string_view>
+
+namespace dacoviewer {
+enum class Format { Auto, Raw, Drl };
+enum class Status {
+    Complete,
+    Structure,
+    Cancelled,
+    Unsupported,
+    Truncated,
+    Invalid,
+    Integrity,
+    Limit,
+    Io,
+    Pending,
+    Internal
+};
+enum class Mapping { Unavailable, Enclosing, Exact };
+enum class Kind { Scope, Field, Packet, Integrity, Table };
+
+struct Range
+{
+    Offset begin = 0, end = 0;
+    bool contains(Offset at) const { return begin <= at && at < end; }
+    Offset length() const { return end - begin; }
+    bool operator==(const Range &) const = default;
+};
+
+struct Node
+{
+    Offset id = 0, parent = 0;
+    Kind kind = Kind::Field;
+    std::string_view label;
+    Range bits;
+    Offset value = 0;
+    Range output{ };
+    Order order = Order::Msb;
+    Mapping mapping = Mapping::Unavailable;
+    bool verified = false;
+};
+
+struct Limits
+{
+    Offset input = 32ULL << 20, output = 64ULL << 20;
+    size_t frame = 16 << 20, preview = 1 << 20, records = 100000, metadata = 32 << 20;
+    size_t page = 65536;
+    unsigned quota = 128;
+};
+
+struct Analysis
+{
+    Offset generation = 0, size = 0;
+    Format format = Format::Raw;
+    Status status = Status::Structure;
+    std::string diagnostic;
+    std::optional<Offset> errorBit;
+    std::deque<Node> nodes;
+    Offset omitted = 0, frames = 0, expected = 0;
+    Bytes preview;
+    Offset add(Node node, const Limits &limits);
+    void fail(Status reason, std::string message, std::optional<Offset> bit = { });
+};
+struct Descriptor
+{
+    Format format;
+    std::string_view name;
+    bool (*matches)(std::span<const Byte>);
+    void (*scan)(Source &, Analysis &, const Limits &, std::stop_token);
+};
+std::span<const Descriptor> formats();
+Analysis analyze(Source &source, Format format = Format::Auto, const Limits &limits = { },
+                 std::stop_token stop = { }, Offset generation = 1);
+} // namespace dacoviewer
+#endif
