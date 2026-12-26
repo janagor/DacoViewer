@@ -48,6 +48,18 @@ constexpr Example examples[] = {
     { "unsigned.zip", Format::Zip, 1, 4 },
     { "wrapped.tgz", Format::TarGzip, 1, 4, Format::TarGzip },
     { "wrapped.tbz", Format::TarBzip, 1, 4, Format::TarBzip },
+    { "folder.zip", Format::Zip, 2, 4 },
+    { "alpha.png", Format::Png, 0, 8 },
+    { "interlace.gif", Format::Gif, 1, 32 },
+    { "background.gif", Format::Gif, 3, 8 },
+    { "power.xz", Format::Xz, 0, 8 },
+    { "reset.lzma2", Format::Lzma2, 0, 128, Format::Lzma2 },
+    { "compressed.zst", Format::Zstd, 0, 64 },
+    { "compressed.br", Format::Brotli, 0, 64, Format::Brotli },
+    { "variable.flac", Format::Flac, 0, 72 },
+    { "legacy.7z", Format::SevenZip, 1, 4 },
+    { "empty.tar", Format::Tar, 2, 0 },
+    { "separate.7z", Format::SevenZip, 4, 4 },
 };
 inline Bytes vectorBytes(std::string_view name)
 {

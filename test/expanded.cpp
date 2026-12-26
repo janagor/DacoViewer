@@ -716,3 +716,193 @@ TEST_CASE("Decoder progress distinguishes wire streams from selected payloads")
     CHECK(failed.logicalBits == 40);
     CHECK(failed.verified == 0);
 }
+namespace {
+Analysis inspectBytes(Bytes wire, Format format = Format::Auto, Limits limits = { })
+{
+    Memory file(std::move(wire));
+    return analyze(file, format, limits);
+}
+void rejects(Bytes wire, Status expected, Format format = Format::Auto, Limits limits = { })
+{
+    auto a = inspectBytes(std::move(wire), format, limits);
+    CAPTURE(a.format, a.diagnostic);
+    CHECK(a.status == expected);
+    CHECK(a.verified == 0);
+}
+} // namespace
+TEST_CASE("Archive acceptance rejects encryption flags split volumes and corrupt metadata")
+{
+    Bytes empty(22);
+    empty[0] = Byte{ 0x50 };
+    empty[1] = Byte{ 0x4b };
+    empty[2] = Byte{ 5 };
+    empty[3] = Byte{ 6 };
+    auto listed = inspectBytes(empty);
+    CHECK(listed.format == Format::Zip);
+    CHECK(listed.status == Status::Structure);
+    CHECK(listed.verified == 0);
+    auto zip = vectorBytes("two.zip");
+    zip[6] |= Byte{ 1 };
+    zip[79 + 8] |= Byte{ 1 };
+    rejects(zip, Status::Unsupported);
+    zip = vectorBytes("two.zip");
+    zip[zip.size() - 18] = Byte{ 1 };
+    rejects(zip, Status::Unsupported);
+    rejects(vectorBytes("encrypted-method.7z"), Status::Unsupported);
+    rejects(vectorBytes("dictionary.7z"), Status::Limit);
+    auto volume = vectorBytes("copy.7z");
+    volume.resize(48);
+    rejects(volume, Status::Truncated);
+    auto corrupt = vectorBytes("copy.7z");
+    corrupt[32] ^= Byte{ 1 };
+    Limits limits;
+    limits.unit = 1;
+    rejects(corrupt, Status::Integrity, Format::SevenZip, limits);
+    limits.unit = 2;
+    auto emptyFile = inspectBytes(vectorBytes("separate.7z"), Format::SevenZip, limits);
+    REQUIRE(emptyFile.status == Status::Complete);
+    CHECK(emptyFile.delivered == 0);
+    CHECK(emptyFile.verified == 0);
+    CHECK(emptyFile.unit == 2);
+    auto tar = vectorBytes("sample.tar");
+    tar.front() ^= Byte{ 1 };
+    rejects(tar, Status::Integrity);
+    tar = vectorBytes("sample.tar");
+    tar.resize(1600);
+    rejects(tar, Status::Truncated);
+    rejects(vectorBytes("link.tar"), Status::Unsupported);
+}
+TEST_CASE("Image acceptance checks animation order geometry and replay budgets")
+{
+    rejects(vectorBytes("animation.png"), Status::Unsupported);
+    auto png = vectorBytes("palette.png");
+    png[47] ^= Byte{ 1 };
+    rejects(png, Status::Integrity);
+    png = vectorBytes("palette.png");
+    std::rotate(png.begin() + 33, png.begin() + 51, png.begin() + 65);
+    rejects(png, Status::Invalid);
+    auto gif = inspectBytes(vectorBytes("interlace.gif"));
+    REQUIRE(gif.status == Status::Complete);
+    CHECK(gif.verified == 0);
+    CHECK(std::ranges::any_of(gif.nodes, [](auto &n) {
+        return n.kind == Kind::Unit && n.text.find("interlaced") != std::string::npos;
+    }));
+    REQUIRE(gif.preview.size() == 32);
+    for (unsigned y = 0; y < 8; ++y)
+        for (unsigned c = 0; c < 4; ++c)
+            CHECK(gif.preview[4 * y + c] == Byte(c == y % 4 || y % 4 == 3 || c == 3 ? 255 : 0));
+    auto broken = vectorBytes("sample.gif");
+    broken[57] = Byte{ 255 }; // Sub-block extends past EOF.
+    rejects(broken, Status::Invalid);
+    Limits l;
+    l.output = 16;
+    l.unit = 3;
+    auto limited = inspectBytes(vectorBytes("background.gif"), Format::Gif, l);
+    CHECK(limited.status == Status::Limit);
+    CHECK(limited.preview.empty());
+    CHECK(limited.validatedFrames == 2);
+    CHECK(limited.verified == 0);
+    auto tiff = vectorBytes("sample.tif");
+    tiff[208] = Byte{ 14 };
+    tiff[209] = Byte{ 0 }; // First directory points to itself.
+    rejects(tiff, Status::Invalid);
+    tiff = vectorBytes("sample.tif");
+    tiff[111] = Byte{ 1 }; // Strip offset exceeds the input.
+    rejects(tiff, Status::Invalid);
+    tiff = vectorBytes("sample.tif");
+    tiff[36] = tiff[37] = tiff[48] = tiff[49] = Byte{ 255 };
+    rejects(tiff, Status::Limit);
+}
+TEST_CASE("Stream acceptance checks compressed resets filters and metadata termination")
+{
+    auto zstd = vectorBytes("sample.zst");
+    zstd.resize(10);
+    zstd[4] = Byte{ 32 }; // Single segment without checksum.
+    zstd[5] = Byte{ 4 };
+    zstd[6] = Byte{ 0x23 }; // Last block, RLE, four bytes.
+    auto repeated = inspectBytes(zstd);
+    REQUIRE(repeated.status == Status::Complete);
+    CHECK(repeated.preview == Bytes(4, Byte{ 'A' }));
+    CHECK(repeated.verified == 0);
+    CHECK(fieldAt(repeated, "RLE block", 6, 4).value == 4);
+    auto compressed = inspectBytes(vectorBytes("compressed.zst"));
+    CHECK(compressed.verified == 64);
+    CHECK(std::ranges::count(compressed.nodes, "Compressed block", &Node::label) == 1);
+    auto alone = vectorBytes("sample.lzma");
+    std::fill_n(alone.begin() + 5, 8, Byte{ });
+    alone[5] = Byte{ 4 };
+    auto known = inspectBytes(alone, Format::Lzma);
+    CHECK(known.status == Status::Complete);
+    CHECK(known.delivered == 4);
+    CHECK(known.verified == 0);
+    alone = vectorBytes("sample.lzma");
+    alone.pop_back();
+    rejects(alone, Status::Truncated, Format::Lzma);
+    Limits l;
+    l.dictionary = 4096;
+    auto reset = inspectBytes(vectorBytes("reset.lzma2"), Format::Lzma2, l);
+    REQUIRE(reset.status == Status::Complete);
+    CHECK(reset.verified == 0);
+    CHECK(fieldAt(reset, "Reset dictionary", 0, 1).value == 224);
+    CHECK(fieldAt(reset, "Reset state", 13, 1).value == 192);
+    CHECK(std::ranges::count(reset.nodes, "Properties", &Node::label) == 2);
+    CHECK(std::ranges::count(reset.nodes, "Compressed chunk", &Node::label) == 2);
+    auto power = inspectBytes(vectorBytes("power.xz"));
+    CHECK(power.status == Status::Complete);
+    CHECK(power.verified == 8);
+    CHECK(fieldAt(power, "PowerPC", 14, 2).value == 5);
+    auto xz = vectorBytes("sample.xz");
+    xz[7] = Byte{ 10 }; // Unsupported SHA-256 check with matching header CRC.
+    std::array check{ Byte{ 0xe1 }, Byte{ 0xfb }, Byte{ 0x0c }, Byte{ 0xa1 } };
+    std::ranges::copy(check, xz.begin() + 8);
+    rejects(xz, Status::Unsupported);
+    xz = vectorBytes("sample.xz");
+    xz[14] = Byte{ 0x44 }; // Unsupported filter with matching block header CRC.
+    std::array filter{ Byte{ 0x9d }, Byte{ 0xb1 }, Byte{ 0xdc }, Byte{ 0xfb } };
+    std::ranges::copy(filter, xz.begin() + 20);
+    rejects(xz, Status::Unsupported);
+    xz = vectorBytes("sample.xz");
+    xz[44] ^= Byte{ 1 };
+    auto badIndex = inspectBytes(xz);
+    CHECK(badIndex.status == Status::Integrity);
+    CHECK(badIndex.verified == 4); // The earlier block still passed its check.
+    xz = vectorBytes("sample.xz");
+    xz.push_back(Byte{ });
+    auto padding = inspectBytes(xz);
+    CHECK(padding.status == Status::Truncated);
+    CHECK(padding.verified == 4);
+    auto meta = inspectBytes({ Byte{ 0x5a }, Byte{ 1 }, Byte{ 'o' }, Byte{ 'k' } }, Format::Brotli);
+    CHECK(meta.status == Status::Complete);
+    CHECK(meta.blocks == 1);
+    CHECK(meta.delivered == 0);
+    CHECK(meta.verified == 0);
+    auto empty = inspectBytes({ Byte{ 6 } }, Format::Brotli);
+    CHECK(empty.status == Status::Complete);
+    CHECK(empty.blocks == 1);
+    CHECK(empty.verified == 0);
+    rejects({ Byte{ 0x11 } }, Status::Unsupported, Format::Brotli);
+    auto brotli = vectorBytes("sample.br");
+    brotli.push_back(Byte{ });
+    rejects(brotli, Status::Invalid, Format::Brotli);
+    brotli.resize(6);
+    rejects(brotli, Status::Truncated, Format::Brotli);
+}
+TEST_CASE("FLAC acceptance retains a checked 24 bit prefix on a truncated variable frame")
+{
+    auto bytes = vectorBytes("variable.flac");
+    auto full = inspectBytes(bytes);
+    REQUIRE(full.status == Status::Complete);
+    CHECK(full.validatedFrames == 2);
+    CHECK(full.verified == 72);
+    CHECK(full.description.find("24 bit") != std::string::npos);
+    CHECK(std::ranges::any_of(full.nodes, [](auto &n) {
+        return n.text.find("min -8388608 · max 8388607") != std::string::npos;
+    }));
+    bytes.pop_back();
+    auto partial = inspectBytes(bytes);
+    CHECK(partial.status == Status::Truncated);
+    CHECK(partial.validatedFrames == 1);
+    CHECK(partial.delivered == 48);
+    CHECK(partial.verified == 48);
+    CHECK(std::ranges::equal(partial.preview, std::span(full.preview).first(48)));
+}

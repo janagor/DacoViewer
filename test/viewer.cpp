@@ -97,10 +97,10 @@ int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
     };
     auto selectUnit = [&](unsigned ordinal) {
         auto *model = controller.structure();
-        unsigned units = 0;
         for (int row = 0; row < model->rowCount(); ++row) {
             controller.chooseIndex(model->index(row, 0));
-            if (controller.canInspect() && ++units == ordinal) {
+            if (controller.canInspect()
+                && controller.detail().contains(QString("value %1\n").arg(ordinal))) {
                 controller.inspectUnit();
                 return true;
             }
@@ -133,7 +133,7 @@ int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
                     return 24;
             }
         }
-        if (!controller.output()->rowCount())
+        if (bool(controller.output()->rowCount()) != bool(example.length))
             return 21;
         if (example.format >= Format::Qoi && example.format <= Format::Tiff) {
             if (controller.thumbnail().isEmpty() || !controller.pixel(0.1, 0.1).contains("RGBA"))

@@ -88,7 +88,7 @@ window.Worker = class extends Worker {
                 setTimeout(() => {
                     report.cancel = performance.now();
                     this.postMessage({type:"cancel", version:2, id:data.id});
-                }, 70);
+                }, 12);
             }
             if (data.kind === 5 && data.id === "999") {
                 report.cancel = performance.now();
@@ -394,6 +394,17 @@ def run(engine, url):
         ("wide.tif", 13, 1, bytes.fromhex("ff0000") * 2),
         ("packed.tif", 13, 1, bytes.fromhex("ff0000") * 2),
         ("flate.tif", 13, 1, bytes.fromhex("ff0000") * 2),
+        ("folder.zip", 6, 2, b"ABCD"), ("empty.tar", 7, 2, b""),
+        ("alpha.png", 11, 0, bytes.fromhex("ff00008000ff00ff")),
+        ("interlace.gif", 12, 1, bytes.fromhex("ff0000ff00ff00ff0000ffffffffffff") * 2),
+        ("background.gif", 12, 3, bytes.fromhex("ff0000ff") * 2),
+        ("power.xz", 18, 0, b"ABCD" + bytes.fromhex("48000001")),
+        ("reset.lzma2", 17, 0, b"A" * 64 + b"B" * 64),
+        ("compressed.zst", 14, 0, b"ABCD" * 16),
+        ("compressed.br", 19, 0, b"ABCD" * 16),
+        ("variable.flac", 20, 0, bytes.fromhex("000080") + bytes(42)
+         + bytes.fromhex("ffff7f") + bytes(24)),
+        ("legacy.7z", 21, 1, b"ABCD"), ("separate.7z", 21, 4, b"ABCD"),
     ]
     for name, fmt, unit, expected in samples:
         data = (Path(__file__).parent / "corpus" / name).read_bytes()
