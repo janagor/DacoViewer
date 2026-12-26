@@ -165,11 +165,6 @@ std::span<const Descriptor> formats()
               return starts(p, "PK\003\004") || starts(p, "PK\005\006") || starts(p, "PK\006\006");
           },
           inspectArchive },
-        { Format::Tar, "TAR / pax",
-          [](Prefix p) { return p.size() >= 262 && starts(p.subspan(257), "ustar"); },
-          inspectArchive },
-        { Format::TarGzip, "TAR + gzip", manual, inspectArchive },
-        { Format::TarBzip, "TAR + bzip2", manual, inspectArchive },
         { Format::Qoi, "QOI", [](Prefix p) { return starts(p, "qoif"); }, inspectImage },
         { Format::Png, "PNG", [](Prefix p) { return starts(p, "\211PNG\r\n\032\n"); },
           inspectImage },
@@ -200,6 +195,12 @@ std::span<const Descriptor> formats()
         { Format::Flac, "FLAC", [](Prefix p) { return starts(p, "fLaC"); }, inspectFlac },
         { Format::SevenZip, "7z", [](Prefix p) { return starts(p, "7z\274\257\047\034"); },
           inspectSeven },
+        // An embedded ustar marker is weaker than a signature at byte zero.
+        { Format::Tar, "TAR / pax",
+          [](Prefix p) { return p.size() >= 262 && starts(p.subspan(257), "ustar"); },
+          inspectArchive },
+        { Format::TarGzip, "TAR + gzip", manual, inspectArchive },
+        { Format::TarBzip, "TAR + bzip2", manual, inspectArchive },
 #endif
         { Format::Zlib, "zlib", zlibHeader, inspectZlib },
         { Format::Raw, "Raw", [](std::span<const Byte>) { return true; }, raw }

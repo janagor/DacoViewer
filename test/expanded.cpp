@@ -610,3 +610,21 @@ TEST_CASE("A failed frame selection never publishes the concatenation")
         }
     }
 }
+TEST_CASE("A leading PNG signature wins over an embedded ustar marker")
+{
+    auto png = vectorBytes("split.png");
+    // A valid 221-byte tEXt chunk after IHDR puts ustar exactly at byte 257.
+    Bytes text;
+    for (auto v : { 0, 0, 0, 221, 116, 69, 88, 116, 120, 0 })
+        text.push_back(Byte(v));
+    text.resize(224, Byte{ 'Z' });
+    for (auto v : { 117, 115, 116, 97, 114, 0x25, 0x11, 0xf2, 0x82 })
+        text.push_back(Byte(v));
+    png.insert(png.begin() + 33, text.begin(), text.end());
+    Memory source(png);
+    auto image = analyze(source);
+    REQUIRE(image.format == Format::Png);
+    REQUIRE(image.status == Status::Complete);
+    CHECK(image.verified == 6);
+    CHECK(analyze(source, Format::Tar).format == Format::Tar);
+}
