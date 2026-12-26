@@ -1,0 +1,20 @@
+target_compile_options(dacoviewer_core PRIVATE -fsanitize=fuzzer-no-link)
+target_link_options(dacoviewer_core INTERFACE -fsanitize=fuzzer-no-link)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/seeds.py"
+                WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" COMMAND_ERROR_IS_FATAL ANY)
+
+function(add_harness name)
+  add_executable(fuzz_${name} harness.cpp)
+  target_link_libraries(fuzz_${name} PRIVATE dacoviewer::core DACOVIEWER_options)
+  target_compile_definitions(fuzz_${name} PRIVATE FUZZ_${name})
+  target_compile_options(fuzz_${name} PRIVATE -fsanitize=fuzzer-no-link)
+  target_link_options(fuzz_${name} PRIVATE -fsanitize=fuzzer)
+  add_test(NAME fuzz.${name} COMMAND fuzz_${name} -max_len=65536 -timeout=5 -rss_limit_mb=1024
+           -max_total_time=10 -seed=281137 seeds)
+endfunction()
+add_harness(cursor)
+add_harness(probe)
+if(DACOVIEWER_WITH_DACOEXEC)
+  add_harness(decoder)
+endif()

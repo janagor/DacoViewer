@@ -1,0 +1,40 @@
+#include <dacoviewer/analysis.h>
+#include <cstdlib>
+
+using namespace dacoviewer;
+extern "C" int LLVMFuzzerTestOneInput(const uint8_t *input, size_t size)
+{
+    if (size > 65536)
+        return 0;
+    auto data = std::as_bytes(std::span(input, size));
+    Memory source(Bytes(data.begin(), data.end()));
+#ifdef FUZZ_cursor
+    if (size >= 2) {
+        Cursor cursor(source, input[0] % 8);
+        auto start = cursor.position();
+        unsigned width = input[1] % 66;
+        auto result = cursor.bits(width, Order::Lsb, Order::Msb);
+        if (cursor.position() != start + (result ? width : 0))
+            std::abort();
+    }
+#else
+    Limits limits;
+    limits.output = 1 << 20;
+    limits.frame = 1 << 20;
+    limits.records = 4096;
+    limits.page = 257;
+    Format format = Format::Auto;
+#  ifdef FUZZ_decoder
+    format = Format::Drl;
+#  endif
+    auto result = analyze(source, format, limits);
+    if (result.delivered > limits.output || result.verified > result.delivered
+        || result.nodes.size() > limits.records)
+        std::abort();
+    for (auto &node : result.nodes)
+        if (node.bits.end > size * 8 || node.bits.begin > node.bits.end
+            || (node.verified && node.output.end > result.verified))
+            std::abort();
+#endif
+    return 0;
+}
