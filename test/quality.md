@@ -83,14 +83,15 @@ requests after startup with the browser context offline.
 
 | Browser | Launcher to worker ready | First DRL1 page | Cancel acknowledgement |
 | --- | ---: | ---: | ---: |
-| Chromium 161.0.8219.4 | 491 ms | 0.9 ms | 12.1 ms |
-| Firefox 162.0.1 | 685 ms | Below timer resolution | 11 ms |
+| Chromium 161.0.8219.4 | 997 ms | 0.8 ms | 14.3 ms |
+| Firefox 162.0.1 | 1,100 ms | Below timer resolution | Below timer resolution |
 
-These are single observations on loopback. Page timing starts at worker
+These are single observations on loopback during concurrent native builds.
+Page timing starts at worker
 submission. A zlib stream expanding to 33 MiB hit the output limit. For
 both engines the worker's linear memory reached 20,185,088 bytes and held
 that size across ten subsequent opens. Stack use sampled at stop checks
-reached 5,520 bytes, with 67,372 bytes copied from JavaScript into the input
+reached 9,824 bytes, with 67,372 bytes copied from JavaScript into the input
 buffers during the expansion case. Stack samples can miss transient peaks.
 These counters exclude Qt's separate module and browser-owned memory.
 The worker has a 128 MiB linear memory ceiling, a 1 MiB stack and a 256 KiB
@@ -99,8 +100,8 @@ decoder's recoverable budget errors.
 
 ## Linux regression overview
 
-The final Linux checks included 21 core tests per preset, 40 GUI and codec
-tests per configuration and 42 ASan/UBSan tests with the five short fuzz
+The final Linux checks included 22 core tests per preset, 42 GUI and codec
+tests per configuration and 44 ASan/UBSan tests with the five short fuzz
 campaigns. TSan also passed the FIFO recovery and interrupted transfer checks.
 Native UI smoke tests used the offscreen software renderer. The native
 latency estimates measure the worker as described in the
