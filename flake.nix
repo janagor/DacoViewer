@@ -1,5 +1,5 @@
 {
-  description = "A C++ flake for cmake_template project";
+  description = "DacoViewer development environment";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -36,6 +36,12 @@
             pkg-config
             include-what-you-use
             llvm.clang-tools
+            catch2_3
+            qt6.qtbase
+            qt6.qtdeclarative
+            qt6.qttools
+            qt6.qtwayland
+            libglvnd
           ];
         };
 
@@ -51,6 +57,12 @@
             pkg-config
             include-what-you-use
             llvm.clang-tools
+            catch2_3
+            qt6.qtbase
+            qt6.qtdeclarative
+            qt6.qttools
+            qt6.qtwayland
+            libglvnd
 
             mold
           ];
