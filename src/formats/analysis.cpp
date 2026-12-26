@@ -3,13 +3,13 @@
 #include <cstring>
 
 namespace dacoviewer {
-void scanDrl(Source &, Analysis &, const Limits &, std::stop_token);
-void summarize(Source &, Analysis &, const Limits &, std::stop_token);
+void scanDrl(Source &, Analysis &, const Limits &, StopToken);
+void summarize(Source &, Analysis &, const Limits &, StopToken);
 #ifdef DACOVIEWER_CODEC
-void decodeDrl(Source &, Analysis &, const Limits &, std::stop_token);
-void decodeZlib(Source &, Analysis &, const Limits &, std::stop_token);
-void decodeGzip(Source &, Analysis &, const Limits &, std::stop_token);
-void decodeDeflate(Source &, Analysis &, const Limits &, std::stop_token);
+void decodeDrl(Source &, Analysis &, const Limits &, StopToken);
+void decodeZlib(Source &, Analysis &, const Limits &, StopToken);
+void decodeGzip(Source &, Analysis &, const Limits &, StopToken);
+void decodeDeflate(Source &, Analysis &, const Limits &, StopToken);
 void reconcile(Analysis &a)
 {
     if (a.status == Status::Complete
@@ -26,7 +26,7 @@ void reconcile(Analysis &a)
     }
 }
 #endif
-void inspectDrl(Source &source, Analysis &a, const Limits &limits, std::stop_token stop)
+void inspectDrl(Source &source, Analysis &a, const Limits &limits, StopToken stop)
 {
     scanDrl(source, a, limits, stop);
 #ifdef DACOVIEWER_CODEC
@@ -74,8 +74,7 @@ bool zlibHeader(std::span<const Byte> bytes)
     auto cmf = std::to_integer<unsigned>(bytes[0]), flags = std::to_integer<unsigned>(bytes[1]);
     return (cmf & 15) == 8 && cmf < 128 && (cmf * 256 + flags) % 31 == 0;
 }
-void inspectZlib(Source &source, Analysis &a, const Limits &limits,
-                 [[maybe_unused]] std::stop_token stop)
+void inspectZlib(Source &source, Analysis &a, const Limits &limits, [[maybe_unused]] StopToken stop)
 {
     Byte header[2]{ };
     if (source.size() < 2)
@@ -102,7 +101,7 @@ bool drl(std::span<const Byte> bytes)
 {
     return bytes.size() >= 4 && std::memcmp(bytes.data(), "DRL1", 4) == 0;
 }
-void raw(Source &, Analysis &result, const Limits &limits, std::stop_token)
+void raw(Source &, Analysis &result, const Limits &limits, StopToken)
 {
     result.add({ 0, 0, Kind::Scope, "Raw bytes", { 0, result.size * 8 } }, limits);
 }
@@ -123,7 +122,7 @@ std::span<const Descriptor> formats()
     };
     return descriptors;
 }
-Analysis analyze(Source &source, Format format, const Limits &limits, std::stop_token stop,
+Analysis analyze(Source &source, Format format, const Limits &limits, StopToken stop,
                  Offset generation)
 {
     Analysis result;

@@ -27,7 +27,7 @@ std::optional<double> Statistics::ratio() const
         return { };
     return double(wire.count) / double(plain.count);
 }
-void summarize(Source &source, Analysis &a, const Limits &limits, std::stop_token stop)
+void summarize(Source &source, Analysis &a, const Limits &limits, StopToken stop)
 {
     auto &stats = a.stats;
     auto total = std::min(source.size(), limits.input);

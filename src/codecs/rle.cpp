@@ -2,7 +2,7 @@
 #include <dacoexec/rle_decoder.hpp>
 
 namespace dacoviewer {
-void decodeDrl(Source &source, Analysis &a, const Limits &limits, std::stop_token stop)
+void decodeDrl(Source &source, Analysis &a, const Limits &limits, StopToken stop)
 {
     using namespace dacoexec::rle;
     static_assert(decoder_revision == 1);

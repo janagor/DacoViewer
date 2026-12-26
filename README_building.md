@@ -21,3 +21,23 @@ qdoc dacoviewer.qdocconf
 
 Treat missing imports, unresolved names and invalid properties as failures.
 On split SDKs set QML_IMPORT_PATH to the directory containing QtQuick.
+
+## WebAssembly engine
+
+Pin Qt 6.11.0 wasm_singlethread and matching host tools. Qt 6.11 uses
+[Emscripten 4.0.7](https://doc.qt.io/qt-6.11/wasm.html). Activate that SDK,
+set QT_WASM and QT_HOST_PATH to the respective kit roots, then configure a
+separate dacoexec prefix. The native package rejects 32-bit consumers.
+
+```sh
+emcmake cmake -S "$DACOEXEC_SRC" -B out/dacoexec/wasm -G Ninja \
+  -Ddacoexec_INSTALL=ON -Ddacoexec_BUILD_TESTS=OFF -Ddacoexec_BUILD_CLI=OFF \
+  -Ddacoexec_BUILD_EXECUTION=OFF -Ddacoexec_BUILD_BENCHMARKS=OFF -Ddacoexec_BUILD_FUZZ_TESTS=OFF
+cmake --install out/dacoexec/wasm --prefix "$PWD/out/dacoexec/wasm-install"
+cmake -S . -B out/build/wasm -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_TOOLCHAIN_FILE="$QT_WASM/lib/cmake/Qt6/qt.toolchain.cmake" \
+  -DQT_HOST_PATH="$QT_HOST_PATH" -DDACOVIEWER_WITH_DACOEXEC=ON \
+  -Ddacoexec_DIR="$PWD/out/dacoexec/wasm-install/lib/cmake/dacoexec"
+cmake --build out/build/wasm
+node out/build/wasm/snapshot_wasm.js
+```

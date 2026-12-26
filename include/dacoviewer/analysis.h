@@ -3,7 +3,7 @@
 #include <dacoviewer/cursor.h>
 #include <deque>
 #include <array>
-#include <stop_token>
+#include <dacoviewer/stop.h>
 #include <string>
 #include <string_view>
 
@@ -101,10 +101,10 @@ struct Descriptor
     Format format;
     std::string_view name;
     bool (*matches)(std::span<const Byte>);
-    void (*scan)(Source &, Analysis &, const Limits &, std::stop_token);
+    void (*scan)(Source &, Analysis &, const Limits &, StopToken);
 };
 std::span<const Descriptor> formats();
 Analysis analyze(Source &source, Format format = Format::Auto, const Limits &limits = { },
-                 std::stop_token stop = { }, Offset generation = 1);
+                 StopToken stop = { }, Offset generation = 1);
 } // namespace dacoviewer
 #endif

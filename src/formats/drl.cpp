@@ -9,7 +9,7 @@ struct Reader
     Source &source;
     Analysis &result;
     const Limits &limits;
-    std::stop_token stop;
+    StopToken stop;
     Bytes page;
     Offset base = 0;
     size_t available = 0;
@@ -65,7 +65,7 @@ Offset little(const Byte *bytes)
     return value;
 }
 } // namespace
-void scanDrl(Source &source, Analysis &result, const Limits &limits, std::stop_token stop)
+void scanDrl(Source &source, Analysis &result, const Limits &limits, StopToken stop)
 {
     Reader reader{ source, result, limits, stop, Bytes(std::min<size_t>(limits.page, 65536)) };
     Byte header[13]{ };

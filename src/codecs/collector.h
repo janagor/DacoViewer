@@ -2,7 +2,7 @@
 #define DACOVIEWER_COLLECTOR_H
 #include <dacoexec/trace.hpp>
 #include <array>
-#include <stop_token>
+#include <dacoviewer/stop.h>
 namespace dacoviewer {
 namespace trace = dacoexec::trace;
 static_assert(trace::revision == 1);
@@ -17,7 +17,7 @@ struct Collector
     size_t count = 0;
     bool invalid = false;
     uint64_t next = 1;
-    std::stop_token stop;
+    StopToken stop;
     size_t remaining = SIZE_MAX;
     uint64_t dropped = 0;
     trace::control operator()(const trace::event &event) noexcept

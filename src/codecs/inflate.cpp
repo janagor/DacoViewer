@@ -92,7 +92,7 @@ struct Translator
     }
 };
 template <class Decoder>
-void inflate(Source &source, Analysis &a, const Limits &limits, std::stop_token stop)
+void inflate(Source &source, Analysis &a, const Limits &limits, StopToken stop)
 {
     auto codec = std::make_unique<Decoder>();
     auto collector = std::make_unique<Collector>();
@@ -130,21 +130,21 @@ void inflate(Source &source, Analysis &a, const Limits &limits, std::stop_token 
             node.verified = true;
 }
 } // namespace
-void decodeDeflate(Source &s, Analysis &a, const Limits &l, std::stop_token stop)
+void decodeDeflate(Source &s, Analysis &a, const Limits &l, StopToken stop)
 {
     static_assert(dacoexec::deflate::decoder_revision == 1);
     inflate<dacoexec::deflate::decoder>(s, a, l, stop);
 }
 } // namespace dacoviewer
 namespace dacoviewer {
-void decodeZlib(Source &s, Analysis &a, const Limits &l, std::stop_token stop)
+void decodeZlib(Source &s, Analysis &a, const Limits &l, StopToken stop)
 {
     static_assert(dacoexec::zlib::decoder_revision == 1);
     inflate<dacoexec::zlib::decoder>(s, a, l, stop);
 }
 } // namespace dacoviewer
 namespace dacoviewer {
-void decodeGzip(Source &s, Analysis &a, const Limits &l, std::stop_token stop)
+void decodeGzip(Source &s, Analysis &a, const Limits &l, StopToken stop)
 {
     static_assert(dacoexec::gzip::decoder_revision == 1);
     inflate<dacoexec::gzip::decoder>(s, a, l, stop);

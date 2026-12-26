@@ -45,8 +45,8 @@ inline void codecError(Analysis &a, dacoexec::failure error)
            error.has_offset_ ? std::optional(error.bit_offset_) : std::nullopt);
 }
 template <class Decoder, class Step>
-void drive(Source &source, Analysis &a, const Limits &limits, std::stop_token stop,
-           Decoder &decoder, Step step)
+void drive(Source &source, Analysis &a, const Limits &limits, StopToken stop, Decoder &decoder,
+           Step step)
 {
     using enum dacoexec::step_status;
     Bytes input(std::clamp<size_t>(limits.page, 1, 65536)), output(input.size());
