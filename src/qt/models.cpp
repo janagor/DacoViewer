@@ -17,27 +17,39 @@ void Structure::reset(Snapshot snapshot)
         }
     endResetModel();
 }
+bool Structure::owns(const QModelIndex &index) const
+{
+    const auto id = index.internalId();
+    return m_snapshot && index.isValid() && index.model() == this && index.column() == 0 && id
+            && id <= m_snapshot->nodes.size() && id < m_rows.size() && m_rows[id] == index.row();
+}
+int Structure::columnCount(const QModelIndex &parent) const
+{
+    return !parent.isValid() || owns(parent) ? 1 : 0;
+}
 QModelIndex Structure::index(int row, int column, const QModelIndex &parent) const
 {
     if (!hasIndex(row, column, parent))
         return { };
-    return createIndex(row, column, m_children[parent.internalId()][size_t(row)]);
+    return createIndex(row, column,
+                       m_children[parent.isValid() ? parent.internalId() : 0][size_t(row)]);
 }
 QModelIndex Structure::parent(const QModelIndex &child) const
 {
-    if (!child.isValid() || child.internalId() >= m_children.size())
+    if (!owns(child))
         return { };
     auto parent = m_snapshot->nodes[child.internalId() - 1].parent;
     return parent ? createIndex(m_rows[parent], 0, parent) : QModelIndex{ };
 }
 int Structure::rowCount(const QModelIndex &parent) const
 {
-    return parent.internalId() < m_children.size() ? int(m_children[parent.internalId()].size())
-                                                   : 0;
+    if (!m_snapshot || (parent.isValid() && !owns(parent)))
+        return 0;
+    return int(m_children[parent.isValid() ? parent.internalId() : 0].size());
 }
 QVariant Structure::data(const QModelIndex &index, int role) const
 {
-    if (!index.isValid() || index.internalId() >= m_children.size())
+    if (!owns(index))
         return { };
     const auto &node = m_snapshot->nodes[index.internalId() - 1];
     if (role == Qt::DisplayRole)
@@ -104,7 +116,7 @@ Offset ByteRows::offset(int row, int column) const
 }
 QVariant ByteRows::data(const QModelIndex &item, int role) const
 {
-    if (!item.isValid() || item.row() >= rowCount())
+    if (!item.isValid() || item.model() != this || item.column() != 0 || item.row() >= rowCount())
         return { };
     auto start = offset(item.row(), 0);
     if (role == Qt::DisplayRole)

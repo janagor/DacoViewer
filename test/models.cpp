@@ -22,6 +22,17 @@ int main(int argc, char **argv)
     if (tree.locate("2").parent() != tree.index(0, 0) || tree.index(-1, 0).isValid())
         return 1;
     input.reset(2, 9);
+    auto foreign = input.index(0);
+    auto stale = tree.index(0, 0);
+    Structure other;
+    other.reset(snapshot);
+    for (auto index : { foreign, other.index(0, 0) }) {
+        if (tree.data(index, Qt::DisplayRole).isValid() || tree.parent(index).isValid()
+            || tree.rowCount(index) || tree.columnCount(index) || tree.index(0, 0, index).isValid())
+            return 23;
+    }
+    if (input.data(stale, Qt::UserRole).isValid())
+        return 24;
     QSignalSpy updates(&input, &ByteRows::dataChanged);
     input.accept({ 1, 0, Bytes(9) });
     if (!updates.empty())
@@ -35,6 +46,9 @@ int main(int argc, char **argv)
         return 4;
     tree.reset({ });
     input.reset(3, 0);
+    if (tree.parent(stale).isValid() || tree.data(stale, Qt::UserRole).isValid()
+        || tree.rowCount(stale) || input.data(foreign, Qt::DisplayRole).isValid())
+        return 25;
     ByteRows scrolling;
     scrolling.reset(1, 1ULL << 30);
     QSignalSpy missing(&scrolling, &ByteRows::missing);

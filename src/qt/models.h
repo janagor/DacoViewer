@@ -14,12 +14,13 @@ public:
     QModelIndex index(int row, int column, const QModelIndex &parent = { }) const override;
     QModelIndex parent(const QModelIndex &child) const override;
     int rowCount(const QModelIndex &parent = { }) const override;
-    int columnCount(const QModelIndex & = { }) const override { return 1; }
+    int columnCount(const QModelIndex &parent = { }) const override;
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
     Q_INVOKABLE QModelIndex locate(QString id) const;
 
 private:
+    bool owns(const QModelIndex &index) const;
     Snapshot m_snapshot;
     std::vector<std::vector<size_t>> m_children;
     std::vector<int> m_rows;
