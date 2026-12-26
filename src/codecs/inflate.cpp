@@ -146,7 +146,11 @@ void decodeGzip(Source &s, Analysis &a, const Limits &l, std::stop_token stop)
 {
     static_assert(dacoexec::gzip::decoder_revision == 1);
     inflate<dacoexec::gzip::decoder>(s, a, l, stop);
+    if (a.status == Status::Complete && (!a.members || a.verified != a.delivered))
+        return a.fail(Status::Internal, "Incomplete gzip verification");
     for (auto &node : a.nodes) {
+        if (node.label == "Member" && node.member <= a.members && node.output.end <= a.verified)
+            node.verified = true;
         if (node.label != "Filename" && node.label != "Comment" && node.label != "Extra"
             && node.label != "Metadata")
             continue;

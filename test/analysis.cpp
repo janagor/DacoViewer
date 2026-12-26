@@ -400,3 +400,37 @@ TEST_CASE("gzip optional fields include header terminators")
     CHECK(analyze(bad).status == Status::Invalid);
 }
 #endif
+#ifdef DACOVIEWER_CODEC
+TEST_CASE("gzip member boundaries and verified prefixes")
+{
+    auto data = gzipMember();
+    auto two = data;
+    two.insert(two.end(), data.begin(), data.end());
+    Limits limits;
+    limits.page = 1;
+    Memory valid(two);
+    auto result = analyze(valid, Format::Auto, limits);
+    REQUIRE(result.status == Status::Complete);
+    CHECK(result.members == 2);
+    CHECK(result.verified == 8);
+    limits.output = 7;
+    auto capped = analyze(valid, Format::Auto, limits);
+    CHECK(capped.status == Status::Limit);
+    CHECK(capped.verified == 4);
+    for (auto tail : { 4, 8 }) {
+        auto corrupt = two;
+        corrupt[corrupt.size() - tail] ^= Byte{ 1 };
+        Memory bad(corrupt);
+        auto failed = analyze(bad);
+        CHECK(failed.status != Status::Complete);
+        CHECK(failed.verified == 4);
+        CHECK(failed.delivered == 8);
+        CHECK(failed.members == 1);
+    }
+    two.push_back(Byte{ 42 });
+    Memory suffix(two);
+    CHECK(analyze(suffix).status != Status::Complete);
+    Memory empty(bytes({ 31, 139, 8, 0, 0, 0, 0, 0, 2, 255, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0 }));
+    CHECK(analyze(empty).status == Status::Complete);
+}
+#endif
