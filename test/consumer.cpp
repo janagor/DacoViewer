@@ -1,3 +1,16 @@
+#include <dacoexec/seven_zip_decoder.hpp>
+#include <dacoexec/tiff_decoder.hpp>
+#include <dacoexec/flac_decoder.hpp>
+#include <dacoexec/brotli_decoder.hpp>
+#include <dacoexec/xz_decoder.hpp>
+#include <dacoexec/lzma2_decoder.hpp>
+#include <dacoexec/lzma_decoder.hpp>
+#include <dacoexec/zstd_decoder.hpp>
+#include <dacoexec/gif_decoder.hpp>
+#include <dacoexec/qoi_decoder.hpp>
+#include <dacoexec/png_decoder.hpp>
+#include <dacoexec/tar_decoder.hpp>
+#include <dacoexec/zip_decoder.hpp>
 #include <dacoexec/rle_decoder.hpp>
 #include <array>
 using namespace dacoexec;
@@ -26,6 +39,32 @@ bool observes()
 static_assert(rle::decoder_revision == 1);
 int main()
 {
+    static_assert(seven_zip::decoder_revision == 1);
+    (void)std::make_unique<seven_zip::decoder>()->progress();
+    static_assert(tiff::decoder_revision == 1);
+    (void)std::make_unique<tiff::decoder>()->progress();
+    static_assert(flac::decoder_revision == 1);
+    (void)std::make_unique<flac::decoder>()->progress();
+    static_assert(brotli::decoder_revision == 1);
+    (void)std::make_unique<brotli::decoder>()->progress();
+    static_assert(xz::decoder_revision == 1);
+    (void)std::make_unique<xz::decoder>()->progress();
+    static_assert(lzma2::decoder_revision == 1);
+    (void)std::make_unique<lzma2::decoder>()->progress();
+    static_assert(lzma::decoder_revision == 1);
+    (void)std::make_unique<lzma::decoder>()->progress();
+    static_assert(zstd::decoder_revision == 1);
+    (void)std::make_unique<zstd::decoder>()->progress();
+    static_assert(gif::decoder_revision == 1);
+    (void)std::make_unique<gif::decoder>()->progress();
+    static_assert(qoi::decoder_revision == 1);
+    (void)std::make_unique<qoi::decoder>()->progress();
+    static_assert(png::decoder_revision == 1);
+    (void)std::make_unique<png::decoder>()->progress();
+    static_assert(tar::decoder_revision == 1);
+    (void)std::make_unique<tar::decoder>()->progress();
+    static_assert(zip::decoder_revision == 1);
+    (void)std::make_unique<zip::decoder>()->progress();
     if (!observes<deflate::decoder>() || !observes<gzip::decoder>() || !observes<zlib::decoder>())
         return 4;
     rle::decoder decoder;

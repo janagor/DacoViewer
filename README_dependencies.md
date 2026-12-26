@@ -8,7 +8,7 @@ model checks. Linux validation used Qt 6.11.0, GCC 15.3 and Clang 22.1.5.
 ## Optional codec package
 
 The supported local revision is
-`17f8785bf31492efd719e5484ebb70156cda5133`. Set DACOEXEC_SRC to an existing
+`fbec60aa4baa233c13ceff2bb9d66925c0d81ec5`. Set DACOEXEC_SRC to an existing
 checkout. Version 0.0.2 alone does not identify the API.
 
 ```sh

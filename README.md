@@ -14,7 +14,7 @@ out/build/viewer/dacoviewer
 ```
 
 Set DACOEXEC_PREFIX to a local installation of dacoexec at
-`17f8785bf31492efd719e5484ebb70156cda5133`. Omit the codec option for
+`fbec60aa4baa233c13ceff2bb9d66925c0d81ec5`. Omit the codec option for
 DRL1 structure inspection without checksum validation or decoded bytes.
 
 Open a file with Ctrl+O. Expand a DRL1 frame, select a packet and enable
