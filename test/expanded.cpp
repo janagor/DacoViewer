@@ -880,7 +880,14 @@ TEST_CASE("Stream acceptance checks compressed resets filters and metadata termi
     CHECK(empty.status == Status::Complete);
     CHECK(empty.blocks == 1);
     CHECK(empty.verified == 0);
-    rejects({ Byte{ 0x11 } }, Status::Unsupported, Format::Brotli);
+    for (auto byte : { Byte{ 0x11 }, Byte{ 0x91 } }) {
+        auto reserved = inspectBytes({ byte }, Format::Brotli);
+        CHECK(reserved.status == Status::Unsupported);
+        CHECK(reserved.verified == 0);
+        REQUIRE(reserved.nodes.size() == 1);
+        CHECK(reserved.nodes.front().label == "Reserved window extension");
+        CHECK(reserved.nodes.front().bits == Range{ 0, 7 });
+    }
     auto brotli = vectorBytes("sample.br");
     brotli.push_back(Byte{ });
     rejects(brotli, Status::Invalid, Format::Brotli);

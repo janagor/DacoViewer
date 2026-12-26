@@ -332,6 +332,11 @@ void brotliFields(Inspection &s)
     if (s.bytes.empty())
         return;
     auto byte = s.number(0, 1);
+    if ((byte & 0x7f) == 0x11) {
+        s.a.add({ 0, 0, Kind::Field, "Reserved window extension", { 0, 7 }, 0x11, { }, Order::Lsb },
+                s.limits);
+        return;
+    }
     auto high = (byte >> 1) & 7, low = (byte >> 4) & 7;
     auto exponent = !(byte & 1) ? 16 : high ? 17 + high : low ? 8 + low : 17;
     Offset width = !(byte & 1) ? 1u : high ? 4u : 7u;
