@@ -23,7 +23,7 @@ enum class Status {
     Internal
 };
 enum class Mapping { Unavailable, Enclosing, Exact };
-enum class Kind { Scope, Field, Packet, Integrity, Table };
+enum class Kind { Scope, Field, Packet, Integrity, Table, End };
 struct Histogram
 {
     std::array<Offset, 256> frequency{ };

@@ -46,7 +46,8 @@ void summarize(Source &source, Analysis &a, const Limits &limits, StopToken stop
     if (a.format != Format::Drl) {
         Offset last = 0;
         for (const auto &n : a.nodes) {
-            if (!n.sequence || n.kind == Kind::Scope || n.kind == Kind::Table || !n.bits.length())
+            if (!n.sequence || !n.bits.length()
+                || (n.kind != Kind::Field && n.kind != Kind::Packet && n.kind != Kind::Integrity))
                 continue;
             auto start = std::max(last, n.bits.begin), end = std::min(total * 8, n.bits.end);
             if (start >= end)

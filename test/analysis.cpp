@@ -686,3 +686,29 @@ TEST_CASE("short reads complete fields and encoder input without retrying pendin
     CHECK(encode(plain, Format::Drl, 64).status == Status::Pending);
 }
 #endif
+
+#ifdef DACOVIEWER_CODEC
+TEST_CASE("terminal stream extents leave unparsed and replayed prefixes unclassified")
+{
+    Memory incomplete(bytes({ 1, 0xff }));
+    auto broken = analyze(incomplete, Format::Deflate);
+    REQUIRE(broken.status == Status::Truncated);
+    REQUIRE_FALSE(broken.nodes.empty());
+    CHECK(broken.nodes.back().kind == Kind::End);
+    CHECK(broken.stats.unknown == 8);
+    CHECK(broken.stats.framing == 8);
+    Memory zlib(wrapped());
+    auto valid = analyze(zlib);
+    REQUIRE(valid.status == Status::Complete);
+    CHECK(std::ranges::any_of(valid.nodes, [](const auto &node) {
+        return node.kind == Kind::Integrity && node.output == Range{ 0, 4 }
+        && node.mapping == Mapping::Enclosing;
+    }));
+    Limits limits;
+    limits.detailFrom = 7;
+    auto replay = analyze(zlib, Format::Auto, limits);
+    CHECK(replay.stats.packet == 0);
+    CHECK(replay.stats.framing == 32);
+    CHECK(replay.stats.unknown == 56);
+}
+#endif

@@ -210,6 +210,8 @@ void Controller::buildIndex()
     m_packets.clear();
     m_plain.clear();
     for (auto &node : m_snapshot->nodes) {
+        if (node.kind == Kind::End)
+            continue;
         if (node.kind == Kind::Packet)
             m_packets.push_back(node.id);
         if (node.bits.length())
@@ -246,7 +248,7 @@ void Controller::hit(bool decoded, int row, int column, int bit)
     }
     std::ranges::sort(hits, [decoded](auto *a, auto *b) {
         auto rank = [decoded](const Node *n) {
-            return std::tuple(n->kind == Kind::Scope,
+            return std::tuple(n->kind == Kind::Scope || (decoded && n->kind == Kind::Integrity),
                               decoded ? n->output.length() : n->bits.length(), n->id);
         };
         return rank(a) < rank(b);
@@ -334,7 +336,9 @@ QString Controller::detail() const
         text += QString("\nOutput [%1, %2)   ·   %3")
                         .arg(n.output.begin)
                         .arg(n.output.end)
-                        .arg(n.verified                            ? "Verified"
+                        .arg(n.kind == Kind::Integrity             ? "Covered by integrity check"
+                                     : n.kind == Kind::End         ? "Stream extent"
+                                     : n.verified                  ? "Verified"
                                      : n.mapping == Mapping::Exact ? "Exact · unchecked"
                                                                    : "Proposed");
     else

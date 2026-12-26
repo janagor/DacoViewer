@@ -85,9 +85,15 @@ struct Translator
             node.kind = Kind::Integrity;
             node.label = name(integrity->part_);
             node.value = integrity->expected_;
+            node.output = range(event.bytes_);
+            node.mapping = Mapping::Enclosing;
             node.text = integrity->passed() ? "Check passed" : "Check failed";
-        } else
+        } else {
+            node.kind = Kind::End;
             node.label = "End";
+            node.output = range(event.bytes_);
+            node.mapping = Mapping::Enclosing;
+        }
         a.add(std::move(node), limits);
     }
 };
