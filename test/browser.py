@@ -430,7 +430,8 @@ def run(engine, url):
                 continue
             assert (actual, status, count) == (fmt, 0, len(expected)), (name, actual, status, count)
             assert b"".join(bytes(buf) for k, buf in report["parts"] if k == 3) == expected, name
-            checked = fmt in (6, 8, 9, 11, 14, 18, 20, 21) and name != "unchecked.xz"
+            checked = name == "flate.tif" or (fmt in (6, 8, 9, 11, 14, 18, 20, 21)
+                                               and name != "unchecked.xz")
             assert verified == (count if checked else 0), name
             header = bytes(report["parts"][0][1])
             selected, = struct.unpack_from("<I", header, 128)

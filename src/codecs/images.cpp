@@ -367,8 +367,10 @@ void tiffImage(Inspection &s)
     if (!s.check(decoder->reset(*selected, caps, scratch)))
         return;
     s.selected(*decoder);
-    a.verified = 0;
-    a.description = "Page " + to_string(a.unit) + " · ";
+    auto method = selected->info().compression_;
+    bool checked = method == tiff::compression::deflate || method == tiff::compression::old_deflate;
+    a.description = "Page " + to_string(a.unit)
+            + (checked ? " · DEFLATE band checks only · " : " · No payload checksum · ");
     if (a.status == Status::Complete)
         preview(a, selected->info().layout_, a.preview);
 }

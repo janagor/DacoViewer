@@ -41,7 +41,7 @@ are counted. The file cache holds up to 128 pages of 64 KiB each.
 | QOI | Detect the signature, inspect opcodes and view RGB or RGBA. No checksum. |
 | PNG | Detect static images, including indexed, packed and Adam7. Check chunk CRCs and zlib. APNG is unsupported. |
 | GIF | Detect GIF87a and GIF89a. Inspect composited RGBA frames, palettes, delay, interlace and disposal. No checksum. |
-| TIFF / BigTIFF | Detect either byte order. Inspect directories and selected pages with raw, PackBits, LZW or DEFLATE compression. No whole-image checksum. |
+| TIFF / BigTIFF | Detect either byte order. Inspect directories and selected pages with raw, PackBits, LZW or DEFLATE compression. Verified bytes cover DEFLATE bands only. There is no whole-image checksum. |
 | Zstandard | Detect ordinary and skippable frames, concatenation and optional checksums. External dictionaries are unsupported. |
 | LZMA | Choose .lzma explicitly, or Raw LZMA1 and supply dictionary bytes, lc, lp, pb and optional output length. No checksum. |
 | LZMA2 / XZ | Raw LZMA2 needs an explicit dictionary size. Detect XZ, including concatenation and optional Delta, ARM or PowerPC filters. Block checks can be absent, CRC32 or CRC64. |

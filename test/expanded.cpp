@@ -513,3 +513,18 @@ TEST_CASE("A corrupt second frame leaves the completed unit and both headers vis
         CHECK(bad.unit == 0);
     }
 }
+TEST_CASE("TIFF verification covers only completed DEFLATE bands")
+{
+    Memory checked(vectorBytes("flate.tif"));
+    auto image = analyze(checked);
+    REQUIRE(image.status == Status::Complete);
+    CHECK(image.verified == 6);
+    CHECK(image.description.find("DEFLATE band checks only") != std::string::npos);
+    for (auto name : { "sample.tif", "wide.tif", "packed.tif", "tiles.tif" }) {
+        Memory unchecked(vectorBytes(name));
+        auto other = analyze(unchecked);
+        REQUIRE(other.status == Status::Complete);
+        CHECK(other.verified == 0);
+        CHECK(other.description.find("No payload checksum") != std::string::npos);
+    }
+}
