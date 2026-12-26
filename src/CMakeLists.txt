@@ -1,4 +1,4 @@
-add_library(dacoviewer_core STATIC core/range.cpp core/source.cpp core/cursor.cpp formats/analysis.cpp formats/drl.cpp)
+add_library(dacoviewer_core STATIC core/range.cpp core/statistics.cpp core/source.cpp core/cursor.cpp formats/analysis.cpp formats/drl.cpp)
 add_library(dacoviewer::core ALIAS dacoviewer_core)
 target_include_directories(dacoviewer_core PUBLIC "${PROJECT_SOURCE_DIR}/include")
 target_compile_features(dacoviewer_core PUBLIC cxx_std_20)

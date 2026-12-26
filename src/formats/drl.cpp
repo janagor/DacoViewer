@@ -77,6 +77,7 @@ void scanDrl(Source &source, Analysis &result, const Limits &limits, std::stop_t
     result.add({ 0, 0, Kind::Field, "Reserved", { 32, 64 }, little(header + 4) }, limits);
     if (little(header + 4))
         return result.fail(Status::Invalid, "Nonzero reserved bytes", 32);
+    result.stats.framing = 64;
     Offset pos = 8;
     for (;;) {
         if (!reader.take(pos, header))
@@ -84,6 +85,7 @@ void scanDrl(Source &source, Analysis &result, const Limits &limits, std::stop_t
         auto tag = std::to_integer<unsigned>(header[0]);
         auto plain = little(header + 1), payload = little(header + 5), crc = little(header + 9);
         auto body = pos + 13;
+        result.stats.framing += 13 * 8;
         auto frame = result.add({ 0,
                                   0,
                                   Kind::Scope,
@@ -152,6 +154,7 @@ void scanDrl(Source &source, Analysis &result, const Limits &limits, std::stop_t
             if (produced != result.expected + plain)
                 return result.fail(Status::Invalid, "Incomplete frame output", end * 8);
         }
+        result.stats.packet += payload * 8;
         ++result.frames;
         result.expected += plain;
         pos = body + payload;

@@ -1,0 +1,60 @@
+#include <dacoviewer/analysis.h>
+#include <algorithm>
+#include <cmath>
+
+namespace dacoviewer {
+void Histogram::add(std::span<const Byte> bytes)
+{
+    for (auto byte : bytes)
+        ++frequency[std::to_integer<unsigned>(byte)];
+    count += bytes.size();
+}
+std::optional<double> Histogram::entropy() const
+{
+    if (!count)
+        return { };
+    double entropy = 0;
+    for (auto n : frequency)
+        if (n) {
+            auto fraction = double(n) / double(count);
+            entropy -= fraction * std::log2(fraction);
+        }
+    return entropy;
+}
+std::optional<double> Statistics::ratio() const
+{
+    if (!plain.count)
+        return { };
+    return double(wire.count) / double(plain.count);
+}
+void summarize(Source &source, Analysis &a, const Limits &limits, std::stop_token stop)
+{
+    auto &stats = a.stats;
+    auto total = std::min(source.size(), limits.input);
+    Bytes data(std::min<size_t>(limits.page, 65536));
+    while (stats.wire.count < total) {
+        if (stop.stop_requested())
+            return a.fail(Status::Cancelled, "Cancelled");
+        auto size = std::min<Offset>(total - stats.wire.count, data.size());
+        auto read = source.read(stats.wire.count, std::span(data).first(size_t(size)));
+        if (read.status == ReadStatus::Pending)
+            return a.fail(Status::Pending, "Awaiting input");
+        if (!read.count || read.count > size || read.status == ReadStatus::Error)
+            return a.fail(Status::Io, "Statistics read failed");
+        stats.wire.add(std::span(data).first(read.count));
+    }
+    if (a.format != Format::Drl) {
+        Offset last = 0;
+        for (const auto &n : a.nodes) {
+            if (!n.sequence || n.kind == Kind::Scope || n.kind == Kind::Table || !n.bits.length())
+                continue;
+            auto start = std::max(last, n.bits.begin), end = std::min(total * 8, n.bits.end);
+            if (start >= end)
+                continue;
+            (n.kind == Kind::Packet ? stats.packet : stats.framing) += end - start;
+            last = end;
+        }
+    }
+    stats.unknown = total * 8 - stats.framing - stats.packet;
+}
+} // namespace dacoviewer

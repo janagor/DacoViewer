@@ -4,6 +4,7 @@
 
 namespace dacoviewer {
 void scanDrl(Source &, Analysis &, const Limits &, std::stop_token);
+void summarize(Source &, Analysis &, const Limits &, std::stop_token);
 #ifdef DACOVIEWER_CODEC
 void decodeDrl(Source &, Analysis &, const Limits &, std::stop_token);
 void decodeZlib(Source &, Analysis &, const Limits &, std::stop_token);
@@ -157,6 +158,9 @@ Analysis analyze(Source &source, Format format, const Limits &limits, std::stop_
             result.fail(Status::Unsupported, "Structure unavailable");
         break;
     }
+    if (result.status != Status::Cancelled && result.status != Status::Io
+        && result.status != Status::Pending)
+        summarize(source, result, limits, stop);
     if (!source.valid()) {
         result.verified = 0;
         result.preview.clear();

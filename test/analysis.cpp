@@ -434,3 +434,28 @@ TEST_CASE("gzip member boundaries and verified prefixes")
     CHECK(analyze(empty).status == Status::Complete);
 }
 #endif
+TEST_CASE("disjoint wire populations and entropy")
+{
+    Histogram histogram;
+    CHECK_FALSE(histogram.entropy());
+    Bytes uniform;
+    for (unsigned i = 0; i < 256; ++i)
+        uniform.push_back(Byte(i));
+    histogram.add(uniform);
+    CHECK(histogram.entropy() == 8.0);
+    Limits limits;
+    limits.preview = 1;
+    auto result = inspect(example(), limits);
+    CHECK(result.stats.wire.count == 36);
+    CHECK(result.stats.framing == 34 * 8);
+    CHECK(result.stats.packet == 16);
+    CHECK(result.stats.unknown == 0);
+#ifdef DACOVIEWER_CODEC
+    CHECK(result.stats.plain.count == 4);
+    CHECK(result.stats.plain.entropy() == 0.0);
+    CHECK(result.stats.ratio() == 9.0);
+    CHECK(result.preview.size() == 1);
+#else
+    CHECK_FALSE(result.stats.ratio());
+#endif
+}

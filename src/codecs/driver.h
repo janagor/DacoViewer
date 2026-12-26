@@ -85,6 +85,7 @@ void drive(Source &source, Analysis &a, const Limits &limits, std::stop_token st
         a.reserved = p.reserved_bytes_;
         a.decoded = p.decoded_bytes_;
         a.delivered += p.written_;
+        a.stats.plain.add(std::span(output).first(p.written_));
         a.verified = std::min(a.delivered, p.verified_bytes_);
         a.validatedFrames = p.frames_;
         a.members = p.members_;
