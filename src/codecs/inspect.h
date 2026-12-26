@@ -51,6 +51,7 @@ struct Inspection
     Offset number(size_t at, size_t count, bool big = false) const;
     void nested(Format format, const std::vector<Range> &segments, Offset parent, bool sameOutput);
 };
+std::string escaped(Wire bytes);
 std::string entryName(const dacoexec::archive::entry &entry);
 } // namespace dacoviewer
 #endif

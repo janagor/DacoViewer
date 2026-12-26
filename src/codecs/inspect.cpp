@@ -49,9 +49,13 @@ Offset Inspection::number(size_t at, size_t count, bool big) const
 }
 std::string entryName(const dacoexec::archive::entry &entry)
 {
-    std::string name = std::to_string(entry.index_ + 1) + "  ";
+    return std::to_string(entry.index_ + 1) + "  " + escaped(entry.name_);
+}
+std::string escaped(Wire bytes)
+{
+    std::string name;
     constexpr char hex[] = "0123456789ABCDEF";
-    for (auto byte : entry.name_) {
+    for (auto byte : bytes) {
         if (name.size() > 112) {
             name += "...";
             break;

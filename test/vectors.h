@@ -14,6 +14,7 @@ struct Example
 constexpr Example examples[] = {
     { "two.zip", Format::Zip, 2, 4 },
     { "wide.zip", Format::Zip, 2, 4 },
+    { "override.tar", Format::Tar, 1, 4 },
     { "sample.tar", Format::Tar, 1, 4 },
     { "tiles.tif", Format::Tiff, 1, 102 },
     { "palette.png", Format::Png, 0, 1 },

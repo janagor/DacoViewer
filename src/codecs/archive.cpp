@@ -1,3 +1,4 @@
+#include <charconv>
 #include "inspect.h"
 #include <dacoexec/tar_decoder.hpp>
 #include <dacoexec/zip_decoder.hpp>
@@ -89,20 +90,115 @@ void inspectZip(Inspection &s)
         s.nested(Format::Deflate, { { start, start + packed } }, payload, true);
 }
 template <class Decoder>
+bool unwrapTar(Source &source, Inspection &s)
+{
+    auto limits = s.limits;
+    limits.output = std::min<Offset>(limits.output, 32u << 20);
+    limits.preview = size_t(limits.output);
+    auto decoder = std::make_unique<Decoder>();
+    Bytes scratch;
+    if constexpr (requires { Decoder::workspace_size(); }) {
+        scratch.resize(Decoder::workspace_size());
+        if (!s.check(decoder->reset({ limits.output }, scratch)))
+            return false;
+    } else if (!s.check(decoder->reset({ limits.output })))
+        return false;
+    Analysis outer;
+    drive(source, outer, limits, s.stop, *decoder,
+          [&](auto input, bool final, auto output, unsigned quota) {
+              return decoder->step(input, final, output, quota);
+          });
+    if (outer.status != Status::Complete) {
+        s.a.fail(outer.status, outer.diagnostic, outer.errorBit);
+        return false;
+    }
+    s.bytes = std::move(outer.preview);
+    return true;
+}
+struct TarFields
+{
+    Inspection &s;
+    bool raw;
+    Offset field(std::string label, Offset start, Offset size, Offset value = 0, Offset parent = 0,
+                 Kind kind = Kind::Field, std::string text = { })
+    {
+        if (!raw)
+            text += " · Logical TAR bytes [" + to_string(start) + ", " + to_string(start + size)
+                    + ")";
+        return s.field(std::move(label), raw ? start : 0, raw ? size : s.a.size, value, parent,
+                       kind, std::move(text));
+    }
+    Offset octal(size_t at, size_t size)
+    {
+        Offset n = 0;
+        for (auto byte : Wire(s.bytes).subspan(at, size)) {
+            unsigned v = std::to_integer<unsigned>(byte);
+            if (v >= '0' && v <= '7')
+                n = n * 8 + v - '0';
+        }
+        return n;
+    }
+    std::string name(size_t at, size_t size)
+    {
+        auto part = Wire(s.bytes).subspan(at, size);
+        auto n = size_t(std::ranges::find(part, Byte{ }) - part.begin());
+        return escaped(part.first(n));
+    }
+    void header(size_t at, Offset id, bool pax = false)
+    {
+        auto prefix = name(at + 345, 155);
+        field(pax ? "pax header name" : "Original name", at, 100, 0, id, Kind::Field,
+              name(at, 100));
+        if (!prefix.empty())
+            field("Original prefix", at + 345, 155, 0, id, Kind::Field, prefix);
+        field(pax ? "pax header size" : "Original size", at + 124, 12, octal(at + 124, 12), id);
+        field("Modified time", at + 136, 12, octal(at + 136, 12), id);
+        field("Header checksum", at + 148, 8, octal(at + 148, 8), id, Kind::Integrity);
+        field("Type", at + 156, 1, s.number(at + 156, 1), id);
+    }
+    void extensions(size_t at, size_t end)
+    {
+        while (at + 512 <= end && s.active()) {
+            auto n = octal(at + 124, 12);
+            if (n > end - at - 512)
+                return;
+            auto id = field(s.number(at + 156, 1) == 'g' ? "Global pax" : "Local pax", at, 512 + n,
+                            n, 0, Kind::Scope);
+            header(at, id, true);
+            at += 512;
+            auto last = at + size_t(n);
+            while (at < last && s.active()) {
+                auto first = reinterpret_cast<const char *>(s.bytes.data() + at);
+                size_t len = 0;
+                auto result = std::from_chars(first, first + last - at, len);
+                if (result.ec != std::errc{ } || len > last - at || len < 3)
+                    return;
+                auto line = Wire(s.bytes).subspan(at, len - 1);
+                field("pax attribute", at, len, len, id, Kind::Field, escaped(line));
+                at += len;
+            }
+            auto pad = (512 - at % 512) % 512;
+            if (pad)
+                field("pax padding", at, pad, pad, id);
+            at += pad;
+        }
+    }
+};
 void inspectTar(Inspection &s)
 {
     auto &a = s.a;
     auto &l = s.limits;
-    auto reader = std::make_unique<Decoder>();
-    tar::limits caps{ l.input, l.output, l.output, l.output, 100000, l.metadata };
-    Bytes scratch(reader->workspace_size()), output(65536);
+    bool raw = a.format == Format::Tar;
+    TarFields fields{ s, raw };
+    auto reader = std::make_unique<tar::decoder>();
+    tar::limits caps{ s.bytes.size(), l.output, l.output, l.output, 100000, l.metadata };
+    Bytes output(65536);
     std::optional<Offset> selected;
     if (l.unit)
         selected = l.unit - 1;
-    if (!s.check(reader->reset(caps, selected, scratch)))
+    if (!s.check(reader->reset(caps, selected)))
         return;
     auto pending = Wire(s.bytes);
-    bool raw = a.format == Format::Tar;
     Offset after = 0;
     a.description = raw ? "Header checks only · no payload checksum"
                         : "Wrapped TAR · logical entries share the compressed stream";
@@ -111,11 +207,15 @@ void inspectTar(Inspection &s)
         auto p = reader->progress();
         pending = pending.subspan(p.consumed_);
         s.publish(Wire(output).first(p.written_));
-        if (!s.check(next))
+        if (!s.check(next)) {
+            if (!raw && a.errorBit) {
+                a.diagnostic += " at logical TAR bit " + to_string(*a.errorBit);
+                a.errorBit.reset();
+            }
             return;
+        }
         if (*next.value_if() == tar::status::done) {
-            if (raw)
-                s.field("End markers and padding", after, a.size - after);
+            fields.field("End markers and padding", after, s.bytes.size() - after);
             if (l.unit) {
                 a.status = Status::Complete;
                 if (!raw)
@@ -127,15 +227,18 @@ void inspectTar(Inspection &s)
             continue;
         auto info = reader->current();
         auto length = *info.size_;
-        auto start = raw ? p.input_bytes_ : 0;
-        if (raw && start > after + 512)
-            s.field("pax extended records", after, start - 512 - after);
-        auto id =
-                s.field(entryName(info), raw ? start - 512 : 0, raw ? 512 : a.size, info.index_ + 1,
-                        0, info.kind_ == archive::kind::regular ? Kind::Unit : Kind::Scope,
-                        to_string(length) + " bytes");
-        auto data = s.field(raw ? "Data" : "Enclosing stream", start, raw ? length : a.size, length,
-                            id, Kind::Scope);
+        auto start = p.input_bytes_;
+        if (start > after + 512)
+            fields.extensions(size_t(after), size_t(start - 512));
+        auto id = fields.field(entryName(info), start - 512, 512, info.index_ + 1, 0,
+                               info.kind_ == archive::kind::regular ? Kind::Unit : Kind::Scope,
+                               "Effective path " + escaped(info.name_) + " · " + to_string(length)
+                                       + " bytes");
+        fields.header(size_t(start - 512), id);
+        if (length > s.bytes.size() - start)
+            return a.fail(Status::Truncated, "Incomplete TAR data");
+        auto data = fields.field("Data", start, length, length, id, Kind::Scope,
+                                 "Effective entry size " + to_string(length));
         if (info.index_ + 1 == l.unit) {
             a.unit = l.unit;
             if (data) {
@@ -144,13 +247,11 @@ void inspectTar(Inspection &s)
                 node.mapping = raw ? Mapping::Exact : Mapping::Enclosing;
             }
         }
-        if (raw) {
-            after = start + length;
-            auto pad = (512 - length % 512) % 512;
-            if (pad)
-                s.field("Padding", after, pad, pad, id);
-            after += pad;
-        }
+        after = start + length;
+        auto pad = (512 - length % 512) % 512;
+        if (pad)
+            fields.field("Padding", after, pad, pad, id);
+        after += pad;
     }
 }
 } // namespace
@@ -159,15 +260,12 @@ void inspectArchive(Source &source, Analysis &a, const Limits &limits, StopToken
     Inspection s{ a, limits, stop };
     if (!s.load(source))
         return;
-    switch (a.format) {
-    case Format::Zip:
+    if (a.format == Format::Zip)
         return inspectZip(s);
-    case Format::Tar:
-        return inspectTar<dacoexec::tar::decoder>(s);
-    case Format::TarGzip:
-        return inspectTar<dacoexec::tar::gzip_decoder>(s);
-    default:
-        return inspectTar<dacoexec::tar::bzip2_decoder>(s);
-    }
+    if (a.format == Format::TarGzip && !unwrapTar<dacoexec::gzip::decoder>(source, s))
+        return;
+    if (a.format == Format::TarBzip && !unwrapTar<dacoexec::bzip2::decoder>(source, s))
+        return;
+    inspectTar(s);
 }
 } // namespace dacoviewer

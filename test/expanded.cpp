@@ -347,3 +347,34 @@ TEST_CASE("PNG palette indices and transparent keys retain full precision")
     REQUIRE(mono.thumbnail.size() == 8);
     CHECK(mono.thumbnail[3] == Byte{ 0 });
 }
+TEST_CASE("TAR header and pax fields separate effective values and wrapped logical offsets")
+{
+    for (auto name : { "override.tar", "wrapped.tgz", "wrapped.tbz" }) {
+        auto bytes = vectorBytes(name);
+        Memory file(bytes);
+        auto format = bytes.size() == 10240   ? Format::Tar
+                : bytes.front() == Byte{ 31 } ? Format::TarGzip
+                                              : Format::TarBzip;
+        Limits l;
+        l.unit = 1;
+        auto a = analyze(file, format, l);
+        REQUIRE(a.status == Status::Complete);
+        auto node = [&](std::string_view label) -> const Node & {
+            auto it = std::ranges::find(a.nodes, label, &Node::label);
+            REQUIRE(it != a.nodes.end());
+            return *it;
+        };
+        CHECK(node("Original name").text.starts_with("before"));
+        CHECK(node("Original size").value == 1);
+        CHECK(node("1  after").text.starts_with("Effective path after"));
+        CHECK(node("Data").value == 4);
+        CHECK(node("Padding").value == 508);
+        if (format == Format::Tar) {
+            CHECK(node("Data").bits == Range{ 1536 * 8, 1540 * 8 });
+        } else {
+            CHECK(node("Data").bits == Range{ 0, bytes.size() * 8 });
+            CHECK(node("Data").text.find("[1536, 1540)") != std::string::npos);
+            CHECK(node("Padding").text.find("[1540, 2048)") != std::string::npos);
+        }
+    }
+}

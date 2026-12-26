@@ -36,6 +36,17 @@ def generate():
         info.size = len(data)
         tar.addfile(info, io.BytesIO(data))
     tarbytes = Path('sample.tar').read_bytes()
+    with tarfile.open('override.tar', 'w', format=tarfile.PAX_FORMAT) as tar:
+        member = tarfile.TarInfo('before')
+        member.pax_headers = {'path': 'after', 'size': '4'}
+        member.size = 4
+        tar.addfile(member, io.BytesIO(data))
+    tarbytes = bytearray(Path('override.tar').read_bytes())
+    # The pax size overrides this physical size. Recompute the ustar header sum.
+    tarbytes[1024+124:1024+136] = b'00000000001\0'
+    tarbytes[1024+148:1024+156] = b' ' * 8
+    tarbytes[1024+148:1024+156] = b'%06o\0 ' % sum(tarbytes[1024:1536])
+    Path('override.tar').write_bytes(tarbytes)
     Path('wrapped.tgz').write_bytes(gzip.compress(tarbytes, mtime=0))
     Path('wrapped.tbz').write_bytes(bz2.compress(tarbytes))
     class Pipe(io.BytesIO):
