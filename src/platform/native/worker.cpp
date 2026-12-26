@@ -78,7 +78,9 @@ void Worker::run(std::stop_token shutdown)
                     throw std::runtime_error("Replay source changed");
                 }
                 generation = job->generation;
-                if (!job->replayGeneration)
+                if (!job->candidate.empty())
+                    source = std::make_unique<Memory>(std::move(job->candidate));
+                else if (!job->replayGeneration)
                     source = openFile(job->path);
                 if (!source) {
                     auto error = std::make_shared<Analysis>();
@@ -91,6 +93,24 @@ void Worker::run(std::stop_token shutdown)
             if (!source || (!job && request.first != generation))
                 continue;
             auto at = request.second;
+            if (job && job->compare) {
+                Comparison report{ generation, { } };
+                if (source->size() > 1u << 20)
+                    throw std::runtime_error("Comparison input exceeds 1 MiB");
+                Bytes original(size_t(source->size()));
+                if (source->read(0, original).status != ReadStatus::Ready)
+                    throw std::runtime_error("Comparison read failed");
+                Memory input(std::move(original));
+                for (auto format : { Format::Drl, Format::Zlib }) {
+                    if (stop.stop_requested())
+                        break;
+                    report.candidates.push_back(encode(input, format, 32768, stop));
+                }
+                if (!source->valid())
+                    throw std::runtime_error("Comparison source changed");
+                publish(std::move(report), stop);
+                continue;
+            }
             if (at > source->size())
                 continue;
             Bytes data(size_t(std::min<Offset>(source->size() - at, 65536)));

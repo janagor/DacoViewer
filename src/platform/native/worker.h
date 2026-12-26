@@ -1,6 +1,7 @@
 #ifndef DACOVIEWER_WORKER_H
 #define DACOVIEWER_WORKER_H
 #include "file.h"
+#include "encode.h"
 #include <dacoviewer/analysis.h>
 #include <condition_variable>
 #include <mutex>
@@ -15,6 +16,8 @@ struct Job
     Format format = Format::Auto;
     Limits limits{ };
     Offset replayGeneration = 0;
+    bool compare = false;
+    Bytes candidate{ };
 };
 struct PageReply
 {
@@ -22,7 +25,12 @@ struct PageReply
     Bytes data;
 };
 using Snapshot = std::shared_ptr<const Analysis>;
-using Reply = std::variant<Snapshot, PageReply>;
+struct Comparison
+{
+    Offset generation;
+    std::vector<Candidate> candidates;
+};
+using Reply = std::variant<Snapshot, PageReply, Comparison>;
 
 /*! One coalescing open slot. Only the worker touches the source. */
 class Worker

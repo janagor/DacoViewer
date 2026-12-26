@@ -25,6 +25,43 @@ ApplicationWindow {
     readonly property color accent: "#76e5c4"
     readonly property color muted: "#99adc2"
     Dialog {
+        id: compareDialog
+        title: "New encoding experiment · dacoexec 17f8785"
+        modal: true
+        width: 720
+        height: 320
+        anchors.centerIn: parent
+        standardButtons: Dialog.Close
+        ColumnLayout {
+            anchors.fill: parent
+            Label {
+                text: "Encode the same local source (up to 1 MiB) and verify each round trip."
+            }
+            Button {
+                text: "Run comparison"
+                enabled: session.canCompare
+                onClicked: session.compare()
+            }
+            Repeater {
+                model: session.experiments
+                delegate: Button {
+                    required property int index
+                    required property string modelData
+                    text: "Inspect   " + modelData
+                    enabled: !session.busy
+                    onClicked: {
+                        session.inspectCandidate(index);
+                        compareDialog.close();
+                    }
+                }
+            }
+            Label {
+                text: "The original file remains unchanged. Reopen to return to it."
+                color: root.muted
+            }
+        }
+    }
+    Dialog {
         id: stats
         title: "Byte frequencies"
         width: 820
@@ -132,6 +169,11 @@ ApplicationWindow {
                 ToolTip.visible: hovered
                 ToolTip.text: "Allow 512 MiB each of input and output"
                 onToggled: session.large(checked, format.currentIndex)
+            }
+            Button {
+                text: "Compare"
+                enabled: session.canCompare || session.experiments.length > 0
+                onClicked: compareDialog.open()
             }
             Button {
                 text: "Statistics"

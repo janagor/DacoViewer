@@ -50,6 +50,14 @@ int main(int argc, char **argv)
             return 6;
     if (controller.wireStats()["bins"].toList().size() != 256)
         return 16;
+    if (controller.canCompare()) {
+        controller.compare();
+        while (controller.busy())
+            if (!change.wait(3000))
+                return 18;
+        if (controller.experiments().size() != 2)
+            return 19;
+    }
     controller.packet(0);
     if (controller.packetIndex() != 0)
         return 17;

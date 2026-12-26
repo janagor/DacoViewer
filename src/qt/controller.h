@@ -18,6 +18,8 @@ class Controller : public QObject
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
     Q_PROPERTY(bool failed READ failed NOTIFY changed)
     Q_PROPERTY(QString name READ name NOTIFY changed)
+    Q_PROPERTY(QStringList experiments READ experiments NOTIFY changed)
+    Q_PROPERTY(bool canCompare READ canCompare NOTIFY changed)
     Q_PROPERTY(int packetCount READ packetCount NOTIFY changed)
     Q_PROPERTY(int packetIndex READ packetIndex NOTIFY selected)
     Q_PROPERTY(QVariantMap wireStats READ wireStats NOTIFY changed)
@@ -29,6 +31,10 @@ public:
     QAbstractItemModel *output() { return &m_output; }
     QString name() const { return m_path.fileName(); }
     QString summary() const;
+    QStringList experiments() const;
+    bool canCompare() const;
+    Q_INVOKABLE void compare();
+    Q_INVOKABLE void inspectCandidate(int index);
     int packetCount() const { return int(m_packets.size()); }
     int packetIndex() const;
     Q_INVOKABLE void packet(int index);
@@ -78,6 +84,8 @@ private:
     QStringList m_alternatives;
     QUrl m_path;
     Limits m_limits;
+    std::vector<Candidate> m_candidates;
+    bool m_experiment = false;
     Worker m_worker;
     QTimer m_timer;
     Structure m_tree;

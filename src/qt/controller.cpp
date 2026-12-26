@@ -2,6 +2,45 @@
 #include <QFileInfo>
 #include <algorithm>
 namespace dacoviewer {
+QStringList Controller::experiments() const
+{
+    QStringList rows;
+    for (auto &c : m_candidates)
+        rows.append(QString("%1  ·  block %2  ·  %3  ·  %4 framing bits  ·  %5 ms")
+                            .arg(c.format == Format::Drl ? "DRL1" : "zlib")
+                            .arg(c.block)
+                            .arg(c.status == Status::Complete
+                                         ? QString::number(c.wire.size()) + " bytes"
+                                         : "Unavailable")
+                            .arg(c.framing)
+                            .arg(c.milliseconds, 0, 'f', 2));
+    return rows;
+}
+void Controller::compare()
+{
+    if (m_busy || !m_snapshot)
+        return;
+    m_busy = true;
+    Job job{ m_generation, { }, Format::Raw, m_limits, m_generation };
+    job.compare = true;
+    m_worker.open(std::move(job));
+    emit changed();
+}
+void Controller::inspectCandidate(int index)
+{
+    if (m_busy || index < 0 || size_t(index) >= m_candidates.size())
+        return;
+    auto &candidate = m_candidates[size_t(index)];
+    if (candidate.status != Status::Complete)
+        return;
+    clear();
+    m_busy = true;
+    m_experiment = true;
+    Job job{ m_generation, { }, candidate.format, m_limits };
+    job.candidate = candidate.wire;
+    m_worker.open(std::move(job));
+    emit changed();
+}
 void Controller::large(bool enabled, int mode)
 {
     m_limits.input = enabled ? 512ULL << 20 : 32ULL << 20;
@@ -78,6 +117,8 @@ void Controller::open(QUrl path, int mode)
 {
     clear();
     m_path = path;
+    m_candidates.clear();
+    m_experiment = false;
     m_busy = path.isLocalFile();
     m_message = m_busy ? "Reading local file…" : "Select a local file";
     if (m_busy)
@@ -97,6 +138,14 @@ void Controller::cancel()
 void Controller::poll()
 {
     while (auto reply = m_worker.poll()) {
+        if (auto *comparison = std::get_if<Comparison>(&*reply)) {
+            if (comparison->generation == m_generation) {
+                m_candidates = std::move(comparison->candidates);
+                m_busy = false;
+                emit changed();
+            }
+            continue;
+        }
         if (auto *page = std::get_if<PageReply>(&*reply)) {
             if (page->generation != m_generation)
                 continue;
@@ -228,6 +277,8 @@ QString Controller::summary() const
                         .arg(a.verified);
     if (a.members)
         text += QString("   ·   %1 verified members").arg(a.members);
+    if (m_experiment)
+        text.prepend("New encoding · ");
     if (a.blocks)
         text += QString("   ·   %1 blocks").arg(a.blocks);
     if (a.preview.size() < a.delivered)
@@ -292,4 +343,13 @@ void dacoviewer::Controller::replay(QString offset)
     m_message = "Replaying from stream start…";
     m_worker.open({ m_generation, { }, format, limits, generation });
     emit changed();
+}
+bool dacoviewer::Controller::canCompare() const
+{
+#ifdef DACOVIEWER_CODEC
+    return !m_busy && m_snapshot && m_snapshot->size <= (1u << 20) && !m_experiment
+            && m_snapshot->status != Status::Io;
+#else
+    return false;
+#endif
 }
