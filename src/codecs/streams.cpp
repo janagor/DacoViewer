@@ -59,7 +59,7 @@ struct Boundaries
 void zstdFields(Inspection &s, Boundaries &frames)
 {
     size_t i = 0;
-    while (i + 4 <= s.bytes.size() && s.active()) {
+    while (i < s.a.consumed && i + 4 <= s.bytes.size() && s.active()) {
         auto magic = s.number(i, 4);
         if ((magic & 0xfffffff0) == 0x184d2a50) {
             auto n = size_t(s.number(i + 4, 4));
@@ -78,8 +78,12 @@ void zstdFields(Inspection &s, Boundaries &frames)
         constexpr unsigned lengths[] = { 0, 1, 2, 4 };
         auto dictionary = lengths[flags & 3];
         auto sizeBytes = (flags >> 6) ? 1u << (flags >> 6) : unsigned(single);
-        auto id = s.field("Frame header", at, 5 + !single + dictionary + sizeBytes, flags, 0,
-                          Kind::Scope);
+        auto headerSize = 5 + !single + dictionary + sizeBytes;
+        if (headerSize > s.bytes.size() - at) {
+            s.field("Frame flags", at + 4, 1, flags);
+            return;
+        }
+        auto id = s.field("Frame header", at, headerSize, flags, 0, Kind::Scope);
         if (!single) {
             auto w = s.number(i, 1);
             Offset base = Offset{ 1 } << (10 + (w >> 3));
@@ -160,14 +164,17 @@ std::optional<Offset> vli(Inspection &s, size_t &i, size_t end)
 }
 void xzFields(Inspection &s, Boundaries &frames)
 {
-    // Called after the complete stream, including its index, passed the reader.
     size_t i = 0;
     auto end = s.bytes.size();
-    while (i + 12 <= end && s.active()) {
+    while (i < s.a.consumed && i + 12 <= end && s.active()) {
+        if (s.number(i, 6, true) != 0xfd377a585a00)
+            return;
         auto start = i;
         auto check = s.number(i + 7, 1);
         auto checkSize = check == 1 ? 4u : check == 4 ? 8u : 0u;
         s.field("XZ stream header", i, 12, check);
+        if (check && !checkSize)
+            return;
         i += 12;
         auto tag = s.number(i, 1);
         while (tag && s.active()) {
@@ -177,22 +184,25 @@ void xzFields(Inspection &s, Boundaries &frames)
             auto flags = s.number(i + 1, 1);
             auto id = s.field("Block header", i, header, flags, 0, Kind::Scope);
             auto cursor = i + 2;
-            if (flags & 64)
-                (void)vli(s, cursor, i + header);
-            if (flags & 128)
-                (void)vli(s, cursor, i + header);
+            auto fieldsEnd = i + header - 4; // Exclude the header CRC.
+            if (((flags & 64) && !vli(s, cursor, fieldsEnd))
+                || ((flags & 128) && !vli(s, cursor, fieldsEnd)))
+                return;
             for (unsigned k = 0; k <= (flags & 3); ++k) {
                 auto at = cursor;
-                auto filter = vli(s, cursor, i + header);
-                auto size = vli(s, cursor, i + header);
-                if (!filter || !size || *size > i + header - cursor)
+                auto filter = vli(s, cursor, fieldsEnd);
+                auto size = vli(s, cursor, fieldsEnd);
+                if (!filter || !size || *size > fieldsEnd - cursor)
                     return;
                 cursor += size_t(*size);
                 s.field(*filter == 33          ? "LZMA2"
                                 : *filter == 3 ? "Delta"
                                 : *filter == 5 ? "PowerPC"
-                                               : "ARM",
+                                : *filter == 7 ? "ARM"
+                                               : "Unknown filter",
                         at, cursor - at, *filter, id);
+                if (k == (flags & 3) && *filter != 33)
+                    return;
             }
             i = chunks(s, i + header, 0);
             if (!i)
@@ -209,7 +219,7 @@ void xzFields(Inspection &s, Boundaries &frames)
         if (!count)
             return;
         for (Offset j = 0; j < *count; ++j) {
-            if (!vli(s, i, end) || !vli(s, i, end))
+            if (!s.active() || !vli(s, i, end) || !vli(s, i, end))
                 return;
         }
         i = ((i + 3) & ~size_t(3)) + 4;
@@ -246,8 +256,11 @@ void framed(Source &source, Inspection &s, Policy policy)
             frames.ends.push_back({ p.input_bytes_, p.decoded_bytes_ });
         return result;
     });
-    if (a.status != Status::Complete)
+    if (a.status == Status::Io || a.status == Status::Pending || a.status == Status::Internal
+        || !s.active())
         return;
+    // Even rejected frames may have useful headers. Only decoder-confirmed
+    // boundaries can produce a selectable unit or a successful check.
     a.extraMetadata += frames.ends.size() * sizeof(Boundaries::Boundary);
     if (a.format == Format::Zstd)
         zstdFields(s, frames);
@@ -255,8 +268,11 @@ void framed(Source &source, Inspection &s, Policy policy)
         xzFields(s, frames);
     if (!s.limits.unit || !s.active())
         return;
-    if (!frames.selected)
-        return a.fail(Status::Limit, "Requested unit unavailable within the index budget");
+    if (!frames.selected) {
+        if (a.status == Status::Complete)
+            a.fail(Status::Limit, "Requested unit unavailable within the index budget");
+        return;
+    }
     auto &unit = a.nodes[size_t(frames.selected - 1)];
     auto slice = Slice::make(source, unit.bits.begin / 8, unit.bits.length() / 8);
     if (!slice)

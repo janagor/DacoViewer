@@ -443,6 +443,7 @@ TEST_CASE("Oversize stream windows and dictionary declarations fail before outpu
     auto result = analyze(frame, Format::Zstd);
     CHECK(result.status == Status::Limit);
     CHECK(result.delivered == 0);
+    CHECK(fieldAt(result, "Window", 5, 1).value == 1u << 25);
     auto lzma = vectorBytes("sample.lzma");
     lzma[4] = Byte{ 4 };
     Memory oversized(lzma);
@@ -467,4 +468,48 @@ TEST_CASE("A pax extension remains bounded after a large regular entry")
     CHECK(a.preview == Bytes{ Byte{ 'A' }, Byte{ 'B' }, Byte{ 'C' }, Byte{ 'D' } });
     CHECK(fieldAt(a, "pax attribute", 5120, 14).text.starts_with("14 path=after"));
     CHECK(fieldAt(a, "pax attribute", 5134, 9).text.starts_with("9 size=4"));
+}
+TEST_CASE("Unsupported Zstandard dictionaries leave the header visible")
+{
+    auto bytes = vectorBytes("sample.zst");
+    bytes[4] |= Byte{ 1 };
+    bytes.insert(bytes.begin() + 6, Byte{ 42 });
+    Memory source(bytes);
+    auto a = analyze(source);
+    CHECK(a.status == Status::Unsupported);
+    CHECK(fieldAt(a, "Dictionary ID", 6, 1).value == 42);
+    CHECK(a.verified == 0);
+    CHECK(std::ranges::none_of(a.nodes, [](auto &n) { return n.kind == Kind::Unit; }));
+}
+TEST_CASE("A corrupt second frame leaves the completed unit and both headers visible")
+{
+    for (auto format : { Format::Zstd, Format::Xz }) {
+        bool zstd = format == Format::Zstd;
+        auto frame = vectorBytes(zstd ? "sample.zst" : "sample.xz");
+        auto wire = frame;
+        frame[zstd ? 13 : 32] ^= Byte{ 1 };
+        wire.insert(wire.end(), frame.begin(), frame.end());
+        Memory source(wire);
+        auto a = analyze(source, format);
+        REQUIRE(a.status == Status::Integrity);
+        CHECK(a.verified == 4);
+        CHECK(std::ranges::count(a.nodes, zstd ? "Frame header" : "XZ stream header", &Node::label)
+              == 2);
+        CHECK(std::ranges::count(a.nodes, Kind::Unit, &Node::kind) == 1);
+        CHECK(std::ranges::count(a.nodes, "Checksum passed", &Node::text) == 1);
+        auto &unit = fieldAt(a, zstd ? "Zstandard frame 1" : "XZ stream 1", 0, frame.size());
+        CHECK(unit.output == Range{ 0, 4 });
+        CHECK(unit.text == "Checksum passed");
+        Limits limits;
+        limits.unit = 1;
+        auto selected = analyze(source, format, limits);
+        CHECK(selected.unit == 1);
+        CHECK(selected.verified == 4);
+        CHECK(selected.delivered == 4);
+        CHECK(selected.status == Status::Integrity);
+        limits.unit = 2;
+        auto bad = analyze(source, format, limits);
+        CHECK(bad.status == Status::Integrity);
+        CHECK(bad.unit == 0);
+    }
 }
