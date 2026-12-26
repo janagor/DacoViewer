@@ -24,49 +24,35 @@
           }
         );
 
-        clangShell = pkgs.mkShell.override { stdenv = llvmStdenv; } {
-          packages = with pkgs; [
-            cmake
-            ninja
-            gcovr
-            ccache
-            doxygen
-            cppcheck
-            graphviz
-            pkg-config
-            include-what-you-use
-            llvm.clang-tools
-            catch2_3
-            qt6.qtbase
-            qt6.qtdeclarative
-            qt6.qttools
-            qt6.qtwayland
-            libglvnd
-          ];
+        nativeTools = with pkgs; [
+          cmake
+          ninja
+          gcovr
+          ccache
+          doxygen
+          cppcheck
+          graphviz
+          pkg-config
+          include-what-you-use
+          llvm.clang-tools
+          catch2_3
+          qt6.qtbase
+          qt6.qtdeclarative
+          qt6.qttools
+        ] ++ lib.optionals stdenv.isLinux [ qt6.qtwayland libglvnd ];
+
+        qtEnvironment = {
+          QML_IMPORT_PATH = "${pkgs.qt6.qtdeclarative}/lib/qt-6/qml";
+          QT_PLUGIN_PATH = "${pkgs.qt6.qtbase}/lib/qt-6/plugins";
         };
 
-        gccShell = pkgs.mkShell.override { stdenv = pkgs.gcc16Stdenv; } {
-          packages = with pkgs; [
-            cmake
-            ninja
-            gcovr
-            ccache
-            doxygen
-            cppcheck
-            graphviz
-            pkg-config
-            include-what-you-use
-            llvm.clang-tools
-            catch2_3
-            qt6.qtbase
-            qt6.qtdeclarative
-            qt6.qttools
-            qt6.qtwayland
-            libglvnd
+        clangShell = pkgs.mkShell.override { stdenv = llvmStdenv; } (qtEnvironment // {
+          packages = nativeTools;
+        });
 
-            mold
-          ];
-        };
+        gccShell = pkgs.mkShell.override { stdenv = pkgs.gcc16Stdenv; } (qtEnvironment // {
+          packages = nativeTools ++ [ pkgs.mold ];
+        });
       in
       {
         devShells = {
