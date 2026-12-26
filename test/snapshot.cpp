@@ -1,0 +1,58 @@
+#include <dacoviewer/analysis.h>
+#include <charconv>
+#include <iostream>
+
+using namespace dacoviewer;
+
+namespace {
+struct Fixture
+{
+    std::string_view wire;
+    Format format;
+    Offset verified;
+    Range token;
+};
+constexpr Fixture corpus[] = {
+    { "44524c3100000000010400000002000000f1080d9b8141ff000000000000000000000000",
+      Format::Drl,
+      4,
+      { 168, 184 } },
+    { "72040c0800", Format::Deflate, 0, { 21, 33 } },
+    { "789c72040c0800028e0105", Format::Zlib, 4, { 37, 49 } },
+    { "1f8b08000000000002ff72040c0800f1080d9b04000000", Format::Gzip, 4, { 101, 113 } }
+};
+} // namespace
+int main()
+{
+    for (auto &fixture : corpus) {
+        Bytes bytes;
+        for (size_t i = 0; i < fixture.wire.size(); i += 2) {
+            unsigned value = 0;
+            auto at = fixture.wire.data() + i;
+            if (std::from_chars(at, at + 2, value, 16).ec != std::errc{ })
+                return 1;
+            bytes.push_back(Byte(value));
+        }
+        Memory source(bytes);
+        for (auto page : { 1u, 7u, 65536u }) {
+            Limits limits;
+            limits.page = page;
+            auto a = analyze(source, fixture.format, limits);
+            if (a.status != Status::Complete || a.verified != fixture.verified
+                || a.preview != Bytes(4, Byte{ 65 }) || a.stats.plain.frequency[65] != 4
+                || a.stats.wire.count != bytes.size())
+                return 2;
+            bool mapped = false;
+            for (auto &node : a.nodes)
+                if (node.bits == fixture.token && node.mapping == Mapping::Exact
+                    && node.output.contains(3))
+                    mapped = true;
+            if (!mapped)
+                return 3;
+            if (page == 1)
+                std::cout << fixture.wire << " verified=" << a.verified
+                          << " decoded=AAAA last-token=" << fixture.token.begin << ','
+                          << fixture.token.end << '\n';
+        }
+    }
+}
