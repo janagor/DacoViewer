@@ -9,7 +9,7 @@ ApplicationWindow {
     id: root
     width: 1300
     height: 820
-    minimumWidth: 980
+    minimumWidth: 1170
     minimumHeight: 610
     visible: true
     title: session.name ? session.name + " — DacoViewer" : "DacoViewer"
@@ -27,7 +27,15 @@ ApplicationWindow {
     Session {
         id: session
         objectName: "session"
+        onSelected: {
+            if (selectedId !== "") {
+                tree.expandToIndex(treeIndex());
+                tree.positionViewAtIndex(treeIndex(), TableView.Contain);
+            }
+        }
         onScroll: (inputRow, outputRow) => {
+            if (outputRow >= 0)
+                plain.positionViewAtIndex(outputRow, ListView.Contain);
             if (inputRow >= 0)
                 wire.positionViewAtIndex(inputRow, ListView.Contain);
         }
@@ -186,31 +194,98 @@ ApplicationWindow {
                 onClicked: picker.open()
             }
         }
-        ColumnLayout {
+        RowLayout {
             visible: !!session.name
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            RowLayout {
+            spacing: 20
+            ColumnLayout {
+                Layout.preferredWidth: 270
+                Layout.fillHeight: true
                 Label {
-                    text: "INPUT"
+                    text: "STRUCTURE"
                     color: root.accent
                     font.bold: true
+                }
+                TreeView {
+                    id: tree
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    model: session.structure
+                    selectionModel: ItemSelectionModel {}
+                    keyNavigationEnabled: true
+                    ScrollBar.vertical: ScrollBar {}
+                    delegate: TreeViewDelegate {
+                        id: branch
+                        required property string nodeId
+                        implicitWidth: tree.width
+                        highlighted: session.selectedId === nodeId
+                        onClicked: session.choose(nodeId)
+                        Keys.onReturnPressed: session.choose(nodeId)
+                    }
+                    Keys.onReturnPressed: {
+                        if (currentRow >= 0)
+                            session.chooseIndex(index(currentRow, 0));
+                    }
+                }
+                Label {
+                    text: session.detail
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    lineHeight: 1.35
+                }
+                ComboBox {
+                    model: session.alternatives
+                    visible: count > 1
+                    displayText: "Overlapping field · " + currentText
+                    onActivated: session.choose(currentText)
                     Layout.fillWidth: true
                 }
-                TextField {
-                    placeholderText: "Byte offset or 0x…"
-                    onAccepted: session.seek(text)
-                }
-                CheckBox {
-                    text: "Bits"
-                    onToggled: wire.binary = checked
-                }
             }
-            BytePane {
-                id: wire
-                decoded: false
+            ColumnLayout {
+                Layout.minimumWidth: 840
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                RowLayout {
+                    Label {
+                        text: "INPUT"
+                        color: root.accent
+                        font.bold: true
+                        Layout.fillWidth: true
+                    }
+                    TextField {
+                        placeholderText: "Byte offset or 0x…"
+                        onAccepted: session.seek(text)
+                    }
+                    CheckBox {
+                        text: "Bits"
+                        onToggled: wire.binary = checked
+                    }
+                }
+                BytePane {
+                    id: wire
+                    decoded: false
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.preferredHeight: 360
+                }
+                Label {
+                    text: "DECODED PREVIEW"
+                    color: root.accent
+                    font.bold: true
+                }
+                Label {
+                    visible: !plain.count
+                    text: session.busy ? "Waiting for analysis…" : "No decoded bytes available"
+                    color: root.muted
+                }
+                BytePane {
+                    id: plain
+                    decoded: true
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.preferredHeight: 170
+                }
             }
         }
     }

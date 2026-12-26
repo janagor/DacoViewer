@@ -38,6 +38,10 @@ public:
     }
     Q_INVOKABLE void cancel();
     Q_INVOKABLE void choose(QString id);
+    Q_INVOKABLE void chooseIndex(QModelIndex index)
+    {
+        choose(m_tree.data(index, Qt::UserRole).toString());
+    }
     Q_INVOKABLE void hit(bool decoded, int row, int column, int bit = -1);
     Q_INVOKABLE void seek(QString offset);
     Q_INVOKABLE QModelIndex treeIndex() const { return m_tree.locate(selectedId()); }

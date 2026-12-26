@@ -200,6 +200,12 @@ QString Controller::detail() const
                                                                    : "Proposed");
     else
         text += "\nNo linked output";
+    if (n.label == "Repeat")
+        text += "\nRepeat the following byte " + QString::number(n.output.length()) + " times.";
+    if (n.label == "Literal")
+        text += "\nCopy literal bytes from the packet.";
+    if (n.kind == Kind::Integrity)
+        text += "\nIntegrity field. Check the stream status for validation.";
     return text;
 }
 } // namespace dacoviewer
