@@ -170,7 +170,7 @@ struct TarFields
             while (at < last && s.active()) {
                 auto first = reinterpret_cast<const char *>(s.bytes.data() + at);
                 size_t len = 0;
-                auto result = std::from_chars(first, first + last - at, len);
+                auto result = std::from_chars(first, first + (last - at), len);
                 if (result.ec != std::errc{ } || len > last - at || len < 3)
                     return;
                 auto line = Wire(s.bytes).subspan(at, len - 1);

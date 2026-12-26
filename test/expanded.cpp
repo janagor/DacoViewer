@@ -450,3 +450,21 @@ TEST_CASE("Oversize stream windows and dictionary declarations fail before outpu
     CHECK(invalid.status == Status::Limit);
     CHECK(invalid.delivered == 0);
 }
+TEST_CASE("A pax extension remains bounded after a large regular entry")
+{
+    auto tar = vectorBytes("override.tar");
+    // Move the single octal digit from 1 to 10000 (4096) without changing the checksum.
+    Bytes wire(tar.begin() + 1024, tar.begin() + 1536);
+    std::swap(wire[124 + 10], wire[124 + 6]);
+    wire.resize(512 + 4096);
+    wire.insert(wire.end(), tar.begin(), tar.begin() + 3072);
+    Memory source(wire);
+    Limits limits;
+    limits.unit = 2;
+    auto a = analyze(source, Format::Tar, limits);
+    INFO(a.diagnostic);
+    REQUIRE(a.status == Status::Complete);
+    CHECK(a.preview == Bytes{ Byte{ 'A' }, Byte{ 'B' }, Byte{ 'C' }, Byte{ 'D' } });
+    CHECK(fieldAt(a, "pax attribute", 5120, 14).text.starts_with("14 path=after"));
+    CHECK(fieldAt(a, "pax attribute", 5134, 9).text.starts_with("9 size=4"));
+}
