@@ -106,3 +106,63 @@ campaigns. TSan also passed the FIFO recovery and interrupted transfer checks.
 Native UI smoke tests used the offscreen software renderer. The native
 latency estimates measure the worker as described in the
 [benchmark report](../benchmarks/README.md).
+
+## Expanded format qualification
+
+The input corpus under [corpus](corpus/) is generated from original
+numeric, text and color samples by [generate.py](corpus/generate.py).
+The project may redistribute these generated fixtures with the tests.
+The script uses Python 3.13 (zipfile, tarfile, gzip, bz2, zlib and lzma),
+ImageMagick 7.1.2, zstd 1.5.7, Brotli 1.2.1, FLAC 1.5.0 and 7-Zip
+26.01. QOI, ZIP64 end records and the PNG chunk split are constructed
+explicitly. Regeneration intentionally creates duplicate ZIP names.
+The script and tools are optional when using the checked-in bytes.
+
+The snapshots use [vectors.h](vectors.h). Twenty-five vectors cover all
+new families with ordinal selections and explicit raw parameters. They
+include both descriptor signatures, gzip and bzip2 TAR wrappers, BigTIFF,
+multiple TIFF compression modes, Adam7, XZ checks and filters, and a
+solid 7z folder. The fault tests mutate four deterministic positions in
+each file and compare the paged and memory-source results. The expanded
+libFuzzer target uses both detection and explicit mode dispatch.
+
+Local checks used dacoexec `fbec60aa4baa233c13ceff2bb9d66925c0d81ec5`,
+Qt 6.11.0, Clang 22.1.5, GCC 15.3 and Emscripten 4.0.7. Follow the
+[dependency instructions](../README_dependencies.md) before configuring.
+Use the README GUI commands with both `unixlike-clang-debug` and
+`unixlike-gcc-release` and separate build directories. Run the sanitizer
+commands above and the following targeted thread checks.
+
+```sh
+cmake --preset unixlike-clang-debug -B out/build/expanded-thread \
+  -DDACOVIEWER_WITH_DACOEXEC=ON -DCMAKE_PREFIX_PATH="$DACOEXEC_PREFIX" \
+  -DDACOVIEWER_ENABLE_SANITIZER_THREAD=ON
+cmake --build out/build/expanded-thread
+ctest --test-dir out/build/expanded-thread --output-on-failure -R 'rapid|interrupt|FIFO|Expanded'
+```
+
+The two core presets each passed 22 checks. Both codec-enabled Qt builds
+passed 54 checks, including the offscreen viewer and model tests. ASan
+and UBSan with fuzz smoke tests passed 57 checks. The four targeted
+TSan checks passed. QML lint, QDoc and an
+offscreen launch of the installed binary passed. GCC reported LP64 cast
+warnings and a potential null dereference in the installed FLAC header
+at the checked PCM geometry lookup. The sanitizer runs found no fault.
+
+The [browser test](browser.py) ran the worker corpus offline in each
+browser. It also checked the Qt file picker, selected the second ZIP64
+entry, matched the DEFLATE records and decoded bytes, and measured the
+rendered PNG, QOI and waveform colors. No post-start requests were
+recorded. The expansion test reached a worker heap of 29,229,056 bytes
+and a sampled stack of 10,176 bytes. Ten further small reopens left
+the heap size unchanged. Larger inputs may require more storage than
+these fixtures.
+
+| Browser | Startup | First page on a repeated open | Cancel response |
+| --- | --- | --- | --- |
+| Firefox 162.0.1 | 1068 ms | 1 ms | 12 ms |
+| Chromium 161.0.8219.4 | 854 ms | 0.7 ms | 12.1 ms |
+
+Linux visible-window interaction, other native platforms, mobile browsers
+and cross-version compatibility outside the recorded toolchains remain
+unverified.

@@ -5,12 +5,12 @@ engine also builds without Qt. See [building and checks](README_building.md).
 
 ```sh
 nix develop
-cmake --preset unixlike-clang-debug -B out/build/viewer \
+cmake --preset unixlike-clang-debug -B out/build/expanded-viewer \
   -DDACOVIEWER_BUILD_GUI=ON -DDACOVIEWER_WITH_DACOEXEC=ON \
   -DCMAKE_PREFIX_PATH="$DACOEXEC_PREFIX"
-cmake --build out/build/viewer
-ctest --test-dir out/build/viewer --output-on-failure
-out/build/viewer/dacoviewer
+cmake --build out/build/expanded-viewer
+ctest --test-dir out/build/expanded-viewer --output-on-failure
+out/build/expanded-viewer/dacoviewer
 ```
 
 Set DACOEXEC_PREFIX to a local installation of dacoexec at
@@ -36,11 +36,54 @@ are counted. The file cache holds up to 128 pages of 64 KiB each.
 | zlib | Header hint, explicit override, Adler-32 and strict EOF. Preset dictionaries are unsupported. |
 | Raw DEFLATE | Explicit only. Structural completion has no integrity checksum. |
 | gzip | Magic, optional fields, per-member CRC32 and ISIZE. Concatenation is allowed. Other suffixes fail. |
+| ZIP / ZIP64 | Detect ordinary and fixed ZIP64 headers. Single disk, Store and DEFLATE, optional descriptors. Verify the selected file against its size and CRC32. |
+| TAR / pax | Detect ustar. Select TAR + gzip or TAR + bzip2 explicitly. Regular files and directories only. Plain TAR checks headers. Wrapped archives also check the outer stream. |
+| QOI | Detect the signature, inspect opcodes and view RGB or RGBA. No checksum. |
+| PNG | Detect static images, including indexed, packed and Adam7. Check chunk CRCs and zlib. APNG is unsupported. |
+| GIF | Detect GIF87a and GIF89a. Inspect composited RGBA frames, palettes, delay, interlace and disposal. No checksum. |
+| TIFF / BigTIFF | Detect either byte order. Inspect directories and selected pages with raw, PackBits, LZW or DEFLATE compression. No whole-image checksum. |
+| Zstandard | Detect ordinary and skippable frames, concatenation and optional checksums. External dictionaries are unsupported. |
+| LZMA | Choose .lzma explicitly, or Raw LZMA1 and supply dictionary bytes, lc, lp, pb and optional output length. No checksum. |
+| LZMA2 / XZ | Raw LZMA2 needs an explicit dictionary size. Detect XZ, including concatenation and optional Delta, ARM or PowerPC filters. Block checks can be absent, CRC32 or CRC64. |
+| Brotli | Select one stream explicitly. No signature or checksum. |
+| FLAC | Detect native FLAC. View signed PCM extrema by channel, frame checks and the optional STREAMINFO digest. |
+| 7z | Detect single-volume Copy, LZMA and LZMA2 with plain or encoded headers. Selected files can share a solid folder. Show packed, folder and file CRCs where supplied. |
+
+### Try the expanded inspector
+
+1. Open [wide.zip](test/corpus/wide.zip). Select the **second** entry named
+   `same` and choose **Inspect selection**. Its four decoded bytes spell
+   `ABCD`. Expand the entry and Payload to inspect the DEFLATE tokens.
+   Archives use entry order, so duplicate names remain distinct. Names
+   are escaped and never used as paths. Encrypted and split archives
+   are outside the supported profiles.
+2. Open [split.png](test/corpus/split.png) and hover over the preview
+   to read sampled coordinates and RGBA values. Its zlib stream spans
+   two IDAT bodies. Decoded samples retain the image's original depth.
+   For TIFF pages and GIF frames use **Inspect selection** to change the
+   initial page or frame. Open [sample.flac](test/corpus/sample.flac)
+   for the per-channel waveform and select a channel to see signed extrema.
+3. Choose **Raw LZMA1**, open [raw1](test/corpus/raw1), set the dictionary
+   to 4096 bytes, keep lc 3, lp 0 and pb 2, leave output size blank and
+   click **Apply**. The output is `ABCD`. Return to **Detect format** before
+   opening an unrelated file. Names and extensions never select a decoder.
+
+The twelve added families use a bounded input snapshot up to 32 MiB on
+desktop or 16 MiB in a browser. The desktop 512 MiB setting does not
+increase that snapshot limit. Raster samples or one GIF canvas are capped
+at 16 MiB, and preview images fit within 112 × 112 pixels. Dictionary and
+window limits are 16 MiB. GIF replay, TAR scans and solid-folder decoding
+charge skipped data to the work budget. An oversized sample may yield
+only metadata or a limit diagnostic. Browser and Linux builds share the
+same profiles. Their memory limits can lead to different results.
 
 Decoded data can be provisional until its trailer is checked. An invalid
 second gzip member preserves the verified prefix of the first.
 
-Use Statistics to compare wire and delivered entropy. Previous, Next and
+Use Statistics to compare wire and delivered entropy. In archives the
+wire count covers the container and the decoded count covers the selected
+file. Top-level replay and encoder comparisons are limited to the original
+raw, DRL1 and DEFLATE-family views. Previous, Next and
 Play step through retained packets. Enter an offset and choose Replay here
 to retain later detail. The 512 MiB checkbox explicitly increases the input
 and output caps. Compare runs four sequential DRL1 and zlib experiments

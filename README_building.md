@@ -16,7 +16,7 @@ cmake --build out/build/viewer
 ctest --test-dir out/build/viewer --output-on-failure
 cmake --build out/build/viewer --target all_qmllint
 qmlformat qml/Main.qml | diff -u qml/Main.qml -
-qdoc dacoviewer.qdocconf
+qdoc -outputdir out/doc-formats dacoviewer.qdocconf
 ```
 
 Treat missing imports, unresolved names and invalid properties as failures.
@@ -30,14 +30,14 @@ set QT_WASM and QT_HOST_PATH to the respective kit roots, then configure a
 separate dacoexec prefix. The native package rejects 32-bit consumers.
 
 ```sh
-emcmake cmake -S "$DACOEXEC_SRC" -B out/dacoexec/wasm -G Ninja \
+emcmake cmake -S "$DACOEXEC_SRC" -B out/dacoexec-fbec60a/wasm -G Ninja \
   -Ddacoexec_INSTALL=ON -Ddacoexec_BUILD_TESTS=OFF -Ddacoexec_BUILD_CLI=OFF \
   -Ddacoexec_BUILD_EXECUTION=OFF -Ddacoexec_BUILD_BENCHMARKS=OFF -Ddacoexec_BUILD_FUZZ_TESTS=OFF
-cmake --install out/dacoexec/wasm --prefix "$PWD/out/dacoexec/wasm-install"
+cmake --install out/dacoexec-fbec60a/wasm --prefix "$PWD/out/dacoexec-fbec60a/wasm-install"
 cmake -S . -B out/build/wasm -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_TOOLCHAIN_FILE="$QT_WASM/lib/cmake/Qt6/qt.toolchain.cmake" \
   -DQT_HOST_PATH="$QT_HOST_PATH" -DDACOVIEWER_WITH_DACOEXEC=ON \
-  -Ddacoexec_DIR="$PWD/out/dacoexec/wasm-install/lib/cmake/dacoexec"
+  -Ddacoexec_DIR="$PWD/out/dacoexec-fbec60a/wasm-install/lib/cmake/dacoexec"
 cmake --build out/build/wasm
 node out/build/wasm/snapshot_wasm.js
 ```

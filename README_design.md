@@ -32,3 +32,43 @@ sparse frame boundaries every 64 frames, up to 4096 entries.
 The [worker benchmark](benchmarks/README.md) measures latency and process
 memory separately from policy limits. Metadata accounting estimates per-node
 storage including index overhead. It is not a process memory ceiling.
+
+## Selection and child decoders
+
+The descriptor registry in `src/formats/analysis.cpp` supplies stable mode
+numbers and names. Detect mode tries strong signatures before the zlib
+hint, with raw bytes last. An explicit format bypasses the probes.
+Only a codec-enabled build registers the new readers.
+
+The worker makes a bounded input copy for synchronous seek callbacks and
+wire metadata. It allocates decoder objects and queried scratch on the
+heap. The copy costs up to 32 MiB on desktop and 16 MiB on WebAssembly.
+An image decoder may temporarily retain 16 MiB of sample data and
+16 MiB of scratch. GIF can reserve two 16 MiB canvases for disposal.
+The returned snapshot retains only the configured byte prefix and a
+small RGBA thumbnail. A waveform uses at most 112 min/max bins per
+channel. Raw sample bytes remain available in the decoded view.
+
+An inspectable unit stores a one-based ordinal. Choosing it starts a
+new generation against the same source, repeats the index and decodes
+the chosen entry or page. A GIF selection scans the animation to verify
+the trailer. Later 7z entries can require a complete solid-folder pass.
+The public 7z reader exposes the folder size and coder chain but no exact
+packed offsets per file. Its file node encloses the archive. Wrapped
+TAR entries also share a compressed range. Work never extracts files
+or follows archive links.
+
+One level of nested DEFLATE inspection is available for selected compressed
+ZIP files and PNG IDAT sequences. Child output consumes the remaining
+output allowance. Child records use at most half the remaining record
+slots before translation. Split fields become physical fragments, omitting
+any exact output claim for an individual fragment. PNG filtered scanline
+bytes have no direct output link to the reconstructed samples.
+Unsupported detail stays unavailable. Framing totals use proven traced
+leaves, so structural readers can leave all bits uncategorized.
+
+Protocol version 2 compares registry sizes at startup. Every open carries
+the selection and raw decoder parameters. Wire offsets remain binary 64-bit values. The optional raw output length
+crosses the JavaScript boundary as two 32-bit words.
+Thumbnail dimensions and byte counts are checked on receipt. The worker
+retains a single active request and a coalesced pending request.
