@@ -16,10 +16,12 @@ ApplicationWindow {
     color: "#101823"
     palette.window: color
     palette.base: "#172331"
+    palette.alternateBase: "#1d2b3c"
     palette.text: "#edf5ff"
     palette.windowText: "#edf5ff"
     palette.button: "#243449"
     palette.buttonText: "#edf5ff"
+    palette.disabled.buttonText: "#8294a8"
     palette.highlight: "#69d7bd"
     palette.highlightedText: "#0f2026"
     readonly property color accent: "#76e5c4"
@@ -176,6 +178,7 @@ ApplicationWindow {
             }
             Button {
                 text: "Compare"
+                visible: !session.browser
                 enabled: session.canCompare || session.experiments.length > 0
                 onClicked: compareDialog.open()
             }
@@ -411,8 +414,8 @@ ApplicationWindow {
                     }
                     Button {
                         text: "Next"
-                        enabled: packets.value < packets.to
-                        onClicked: session.packet(packets.value + 1)
+                        enabled: session.packetIndex < packets.to
+                        onClicked: session.packet(session.packetIndex + 1)
                     }
                     Slider {
                         id: packets

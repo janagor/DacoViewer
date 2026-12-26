@@ -48,7 +48,11 @@ EM_JS(void,chooseLocal,(),{
  const bridge=Module.viewer;
  const picker=document.createElement('input');
  picker.type='file';
+ picker.hidden=true;
+ document.body.appendChild(picker);
+ picker.oncancel=()=>picker.remove();
  picker.onchange=()=>{
+    picker.remove();
     if(!picker.files.length)return;
     const file=picker.files[0];
     if(!Number.isSafeInteger(file.size)){bridge.state=-1;return;}

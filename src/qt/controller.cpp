@@ -140,6 +140,8 @@ void Controller::cancel()
 {
     m_worker.cancel();
     clear();
+    if (browser())
+        m_path = QUrl();
     m_message = "Cancelled";
     emit changed();
 }
@@ -151,6 +153,10 @@ void Controller::poll()
     if (m_worker.ready() != m_available
         || (m_worker.failed() && m_message != "Worker unavailable")) {
         m_available = m_worker.ready();
+        if (!m_available) {
+            clear();
+            m_path = QUrl();
+        }
         m_message = m_available ? "Worker ready" : "Worker unavailable";
         emit changed();
     }
