@@ -24,6 +24,53 @@ ApplicationWindow {
     palette.highlightedText: "#0f2026"
     readonly property color accent: "#76e5c4"
     readonly property color muted: "#99adc2"
+    Dialog {
+        id: stats
+        title: "Byte frequencies"
+        width: 820
+        height: 390
+        anchors.centerIn: parent
+        modal: true
+        standardButtons: Dialog.Close
+        ColumnLayout {
+            anchors.fill: parent
+            ComboBox {
+                id: population
+                model: ["Wire bytes", "Decoded bytes"]
+            }
+            Label {
+                text: population.currentIndex ? session.plainStats.summary || "" : session.wireStats.summary || ""
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+            Row {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Repeater {
+                    model: population.currentIndex ? session.plainStats.bins : session.wireStats.bins
+                    delegate: Rectangle {
+                        id: bar
+                        required property var modelData
+                        required property int index
+                        width: parent.width / 256
+                        height: Math.max(1, parent.height * modelData.fraction)
+                        anchors.bottom: parent.bottom
+                        color: modelData.fraction ? root.accent : root.muted
+                        HoverHandler {
+                            id: binHover
+                        }
+                        ToolTip.visible: binHover.hovered
+                        ToolTip.text: "0x" + bar.index.toString(16) + " · " + bar.modelData.count + " bytes"
+                    }
+                }
+            }
+            Label {
+                text: "00                                                                                                                         FF"
+                color: root.muted
+            }
+        }
+    }
     Session {
         id: session
         objectName: "session"
@@ -78,6 +125,11 @@ ApplicationWindow {
                 elide: Text.ElideMiddle
                 textFormat: Text.PlainText
                 text: session.name
+            }
+            Button {
+                text: "Statistics"
+                enabled: !!session.name && !session.busy
+                onClicked: stats.open()
             }
             Button {
                 text: session.busy ? "Cancel" : "Reopen"

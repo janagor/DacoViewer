@@ -48,6 +48,8 @@ int main(int argc, char **argv)
     while (controller.busy())
         if (!change.wait(3000))
             return 6;
+    if (controller.wireStats()["bins"].toList().size() != 256)
+        return 16;
     controller.hit(false, 2, 5);
     if (!controller.detail().contains("Repeat"))
         return 7;

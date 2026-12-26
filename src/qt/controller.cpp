@@ -2,6 +2,34 @@
 #include <QFileInfo>
 #include <algorithm>
 namespace dacoviewer {
+QVariantMap Controller::statistics(bool decoded) const
+{
+    if (!m_snapshot)
+        return { };
+    const auto &s = m_snapshot->stats;
+    auto &h = decoded ? s.plain : s.wire;
+    auto peak = *std::ranges::max_element(h.frequency);
+    QVariantList bins;
+    for (auto count : h.frequency)
+        bins.append(QVariantMap{ { "count", QString::number(count) },
+                                 { "fraction", peak ? double(count) / double(peak) : 0.0 } });
+    auto number = [](std::optional<double> metric) {
+        return metric ? QString::number(*metric, 'f', 3) : QString("unavailable");
+    };
+    QString summary = QString("%1 bytes · entropy %2 bits/byte · wire / decoded %3\nFraming %4 "
+                              "bits · packets %5 bits · unknown %6 bits")
+                              .arg(h.count)
+                              .arg(number(h.entropy()))
+                              .arg(number(s.ratio()))
+                              .arg(s.framing)
+                              .arg(s.packet)
+                              .arg(s.unknown);
+    if (failed() || s.wire.count < m_snapshot->size)
+        summary += "\nPartial sample · " + this->summary();
+    else if (decoded && m_snapshot->verified < h.count)
+        summary += "\nUnverified output";
+    return { { "summary", summary }, { "bins", bins } };
+}
 Controller::Controller()
 {
     connect(&m_input, &ByteRows::missing, this, [this](quint64 generation, quint64 at) {

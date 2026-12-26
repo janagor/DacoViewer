@@ -18,6 +18,8 @@ class Controller : public QObject
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
     Q_PROPERTY(bool failed READ failed NOTIFY changed)
     Q_PROPERTY(QString name READ name NOTIFY changed)
+    Q_PROPERTY(QVariantMap wireStats READ wireStats NOTIFY changed)
+    Q_PROPERTY(QVariantMap plainStats READ plainStats NOTIFY changed)
 public:
     Controller();
     QAbstractItemModel *structure() { return &m_tree; }
@@ -25,6 +27,9 @@ public:
     QAbstractItemModel *output() { return &m_output; }
     QString name() const { return m_path.fileName(); }
     QString summary() const;
+    QVariantMap statistics(bool decoded) const;
+    QVariantMap wireStats() const { return statistics(false); }
+    QVariantMap plainStats() const { return statistics(true); }
     QString detail() const;
     QString selectedId() const { return m_selected ? QString::number(m_selected->id) : QString(); }
     QStringList alternatives() const { return m_alternatives; }
