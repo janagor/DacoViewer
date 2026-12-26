@@ -63,6 +63,9 @@ struct Analysis
     std::deque<Node> nodes;
     Offset omitted = 0, frames = 0, expected = 0;
     Bytes preview;
+    Offset consumed = 0, logicalBits = 0, reserved = 0, decoded = 0, delivered = 0, verified = 0;
+    Offset validatedFrames = 0, blocks = 0, members = 0;
+    int code = 0, field = 0;
     Offset add(Node node, const Limits &limits);
     void fail(Status reason, std::string message, std::optional<Offset> bit = { });
 };

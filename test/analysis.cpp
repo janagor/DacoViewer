@@ -84,3 +84,36 @@ TEST_CASE("packet bounds and independent detail limit")
     data[21] = Byte{ 1 };
     CHECK(inspect(data).status == Status::Invalid);
 }
+
+#ifdef DACOVIEWER_CODEC
+namespace dacoviewer {
+void decodeDrl(Source &, Analysis &, const Limits &, std::stop_token);
+}
+TEST_CASE("bounded decoder drains and preserves verified prefixes")
+{
+    auto data = example();
+    Limits limits;
+    limits.page = 1;
+    limits.quota = 1;
+    limits.frame = 4;
+    limits.output = 4;
+    Memory input(data);
+    Analysis a;
+    decodeDrl(input, a, limits, { });
+    CHECK(a.status == Status::Complete);
+    CHECK(a.preview == bytes({ 65, 65, 65, 65 }));
+    CHECK(a.verified == 4);
+    CHECK(a.consumed == 36);
+    CHECK(a.validatedFrames == 1);
+    limits.output = 3;
+    a = { };
+    decodeDrl(input, a, limits, { });
+    CHECK(a.status == Status::Limit);
+    CHECK(a.delivered == 0);
+    std::stop_source stop;
+    stop.request_stop();
+    a = { };
+    decodeDrl(input, a, limits, stop.get_token());
+    CHECK(a.status == Status::Cancelled);
+}
+#endif
