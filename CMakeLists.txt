@@ -34,6 +34,7 @@ add_library(dacoviewer::warnings ALIAS DACOVIEWER_warnings)
 add_subdirectory(src)
 
 if(EMSCRIPTEN)
+  add_subdirectory(src/platform/wasm)
   add_executable(snapshot_wasm test/snapshot.cpp)
   target_link_libraries(snapshot_wasm PRIVATE dacoviewer::core DACOVIEWER_options)
   target_link_options(snapshot_wasm PRIVATE -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1048576)
