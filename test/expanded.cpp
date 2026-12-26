@@ -41,3 +41,39 @@ TEST_CASE("TAR uses effective pax names and excludes padding")
     CHECK(std::ranges::any_of(first.nodes,
                               [](auto &n) { return n.label == "Padding" && n.value == 508; }));
 }
+TEST_CASE("Image previews are independent of retained sample bytes")
+{
+    for (auto image : { "sample.qoi", "split.png", "sample.gif", "sample.tif" }) {
+        INFO(image);
+        auto bytes = vectorBytes(image);
+        Memory file(bytes);
+        Limits l;
+        l.preview = 1;
+        auto a = analyze(file, Format::Auto, l);
+        REQUIRE(a.status == Status::Complete);
+        CHECK(a.preview.size() == 1);
+        CHECK(a.thumbnail.size() == 8);
+        CHECK(a.thumbnail[0] == Byte{ 255 });
+        if (a.format == Format::Gif || a.format == Format::Tiff) {
+            l.unit = 2;
+            auto second = analyze(file, Format::Auto, l);
+            REQUIRE(second.status == Status::Complete);
+            CHECK(second.thumbnail[0] == Byte{ 0 });
+            CHECK(second.thumbnail[1] == Byte{ 255 });
+        }
+        bytes.resize(15);
+        Memory truncated(bytes);
+        CHECK(analyze(truncated).status != Status::Complete);
+    }
+}
+TEST_CASE("PNG child trace excludes chunk CRCs and never maps filtered output to pixels")
+{
+    Memory input(vectorBytes("split.png"));
+    auto image = analyze(input);
+    REQUIRE(image.status == Status::Complete);
+    for (const auto &n : image.nodes)
+        if (n.kind == Kind::Packet) {
+            CHECK(n.output.length() == 0);
+            CHECK(n.bits.begin >= 54 * 8);
+        }
+}

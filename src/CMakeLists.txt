@@ -7,7 +7,7 @@ target_link_libraries(dacoviewer_core PRIVATE DACOVIEWER_options DACOVIEWER_warn
 if(DACOVIEWER_WITH_DACOEXEC)
   target_link_libraries(dacoviewer_core PRIVATE dacoexec::dacoexec)
   target_compile_definitions(dacoviewer_core PRIVATE DACOVIEWER_CODEC)
-  target_sources(dacoviewer_core PRIVATE codecs/rle.cpp codecs/inflate.cpp codecs/archive.cpp codecs/inspect.cpp)
+  target_sources(dacoviewer_core PRIVATE codecs/rle.cpp codecs/inflate.cpp codecs/archive.cpp codecs/inspect.cpp codecs/images.cpp)
 endif()
 if(EMSCRIPTEN)
   return()

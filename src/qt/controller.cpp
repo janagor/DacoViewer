@@ -1,4 +1,6 @@
 #include "controller.h"
+#include <QImage>
+#include <QBuffer>
 #ifdef __EMSCRIPTEN__
 #  include "budgets.h"
 #endif
@@ -342,6 +344,35 @@ void Controller::inspectUnit()
     m_message = "Inspecting selection…";
     m_worker.open({ m_generation, { }, format, limits, generation });
     emit changed();
+}
+QUrl Controller::thumbnail() const
+{
+    if (!m_snapshot || m_snapshot->thumbnail.empty())
+        return { };
+    auto &a = *m_snapshot;
+    QImage image(reinterpret_cast<const uchar *>(a.thumbnail.data()), int(a.thumbWidth),
+                 int(a.thumbHeight), QImage::Format_RGBA8888);
+    QBuffer buffer;
+    buffer.open(QIODevice::WriteOnly);
+    if (!image.save(&buffer, "PNG"))
+        return { };
+    return QUrl::fromEncoded("data:image/png;base64," + buffer.data().toBase64());
+}
+QString Controller::pixel(double x, double y) const
+{
+    if (!m_snapshot || !m_snapshot->width || !(x >= 0 && x < 1 && y >= 0 && y < 1))
+        return { };
+    auto &a = *m_snapshot;
+    if (!a.thumbWidth || !a.thumbHeight)
+        return { };
+    auto tx = unsigned(x * a.thumbWidth), ty = unsigned(y * a.thumbHeight);
+    auto at = (ty * a.thumbWidth + tx) * 4;
+    return QString("(%1, %2) · RGBA #%3")
+            .arg(tx * a.width / a.thumbWidth)
+            .arg(ty * a.height / a.thumbHeight)
+            .arg(QString::fromLatin1(
+                    QByteArray(reinterpret_cast<const char *>(a.thumbnail.data() + at), 4)
+                            .toHex()));
 }
 QString Controller::summary() const
 {

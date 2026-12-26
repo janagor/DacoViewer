@@ -318,6 +318,24 @@ ApplicationWindow {
                     color: root.accent
                     font.bold: true
                 }
+                Image {
+                    id: miniature
+                    source: session.thumbnail
+                    visible: source.toString() !== ""
+                    cache: false
+                    smooth: false
+                    Layout.preferredHeight: 105
+                    Layout.fillWidth: true
+                    fillMode: Image.PreserveAspectFit
+                    ToolTip.visible: pointer.containsMouse && ToolTip.text !== ""
+                    ToolTip.text: session.pixel((pointer.mouseX - (width - paintedWidth) / 2) / paintedWidth, (pointer.mouseY - (height - paintedHeight) / 2) / paintedHeight)
+                    MouseArea {
+                        id: pointer
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        acceptedButtons: Qt.NoButton
+                    }
+                }
                 TreeView {
                     id: tree
                     Layout.fillWidth: true

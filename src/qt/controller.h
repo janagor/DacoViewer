@@ -15,6 +15,7 @@ class Controller : public QObject
     Q_PROPERTY(QStringList formatNames READ formatNames CONSTANT)
     Q_PROPERTY(bool canReplay READ canReplay NOTIFY changed)
     Q_PROPERTY(bool canInspect READ canInspect NOTIFY selected)
+    Q_PROPERTY(QUrl thumbnail READ thumbnail NOTIFY changed)
     Q_PROPERTY(QString summary READ summary NOTIFY changed)
     Q_PROPERTY(QString detail READ detail NOTIFY selected)
     Q_PROPERTY(QString selectedId READ selectedId NOTIFY selected)
@@ -36,6 +37,8 @@ public:
     QAbstractItemModel *input() { return &m_input; }
     QAbstractItemModel *output() { return &m_output; }
     QString name() const { return m_path.fileName(); }
+    QUrl thumbnail() const;
+    Q_INVOKABLE QString pixel(double x, double y) const;
     QString summary() const;
     QStringList formatNames() const;
     bool canReplay() const { return m_snapshot && m_snapshot->format <= Format::Gzip; }

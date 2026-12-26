@@ -6,6 +6,7 @@ namespace dacoviewer {
 void scanDrl(Source &, Analysis &, const Limits &, StopToken);
 void summarize(Source &, Analysis &, const Limits &, StopToken);
 #ifdef DACOVIEWER_CODEC
+void inspectImage(Source &, Analysis &, const Limits &, StopToken);
 void inspectArchive(Source &, Analysis &, const Limits &, StopToken);
 void decodeDrl(Source &, Analysis &, const Limits &, StopToken);
 void decodeZlib(Source &, Analysis &, const Limits &, StopToken);
@@ -151,6 +152,20 @@ std::span<const Descriptor> formats()
           inspectArchive },
         { Format::TarGzip, "TAR + gzip", manual, inspectArchive },
         { Format::TarBzip, "TAR + bzip2", manual, inspectArchive },
+        { Format::Qoi, "QOI", [](Prefix p) { return starts(p, "qoif"); }, inspectImage },
+        { Format::Png, "PNG", [](Prefix p) { return starts(p, "\211PNG\r\n\032\n"); },
+          inspectImage },
+        { Format::Gif, "GIF", [](Prefix p) { return starts(p, "GIF87a") || starts(p, "GIF89a"); },
+          inspectImage },
+        { Format::Tiff, "TIFF / BigTIFF",
+          [](Prefix p) {
+              return p.size() >= 4
+                      && ((starts(p, "II") && p[3] == Byte{ }
+                           && (p[2] == Byte{ 42 } || p[2] == Byte{ 43 }))
+                          || (starts(p, "MM") && p[2] == Byte{ }
+                              && (p[3] == Byte{ 42 } || p[3] == Byte{ 43 })));
+          },
+          inspectImage },
 #endif
         { Format::Raw, "Raw", [](std::span<const Byte>) { return true; }, raw }
     };

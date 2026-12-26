@@ -1,0 +1,347 @@
+#include "inspect.h"
+#include <dacoexec/gif_decoder.hpp>
+#include <dacoexec/png_decoder.hpp>
+#include <dacoexec/qoi_decoder.hpp>
+#include <dacoexec/tiff_decoder.hpp>
+
+namespace dacoviewer {
+namespace {
+using namespace dacoexec;
+using std::to_string;
+constexpr size_t rasterCap = 16u << 20;
+void preview(Analysis &a, image::layout layout, Wire pixels,
+             std::span<const image::rgba8> palette = { },
+             std::optional<png::transparent_sample> key = { })
+{
+    auto measured = image::measure(layout);
+    if (!measured.has_value() || measured.value_if()->extent_ > pixels.size())
+        return;
+    auto count = image::channels(layout.order_);
+    auto bits = layout.depth_;
+    auto stride = measured.value_if()->stride_;
+    a.width = layout.width_;
+    a.height = layout.height_;
+    auto dimension = std::max(a.width, a.height);
+    auto scale = [dimension](unsigned v) {
+        return std::max(1u, v * std::min(dimension, 112u) / dimension);
+    };
+    a.thumbWidth = scale(a.width);
+    a.thumbHeight = scale(a.height);
+    a.thumbnail.resize(a.thumbWidth * a.thumbHeight * 4);
+    constexpr const char *names[] = { "Gray", "Gray + alpha", "RGB", "RGBA", "Indexed" };
+    a.description += to_string(a.width) + " × " + to_string(a.height) + " · "
+            + names[unsigned(layout.order_)] + " " + to_string(bits) + " bit";
+    for (unsigned y = 0; y < a.thumbHeight; ++y) {
+        auto row = pixels.subspan((y * a.height / a.thumbHeight) * stride);
+        for (unsigned x = 0; x < a.thumbWidth; ++x) {
+            auto pos = x * a.width / a.thumbWidth;
+            std::array<unsigned, 4> sample{ };
+            std::array<uint8_t, 4> color{ 0, 0, 0, 255 };
+            for (unsigned c = 0; c < count; ++c) {
+                auto bit = (pos * count + c) * bits;
+                unsigned n = std::to_integer<unsigned>(row[bit / 8]);
+                if (bits < 8)
+                    n = (n >> (8 - bits - bit % 8)) & ((1u << bits) - 1);
+                if (bits == 16)
+                    n = (n << 8) | std::to_integer<unsigned>(row[bit / 8 + 1]);
+                sample[c] = n;
+                color[c] = uint8_t(n * 255 / ((1u << bits) - 1));
+            }
+            if (layout.order_ == image::order::indexed) {
+                if (sample[0] >= palette.size())
+                    return;
+                auto p = palette[sample[0]];
+                color = { p.red_, p.green_, p.blue_, p.alpha_ };
+            } else if (count <= 2) {
+                color = { color[0], color[0], color[0], count == 2 ? color[1] : uint8_t(255) };
+            }
+            if (key && key->red_or_gray_ == sample[0]
+                && (count == 1 || (key->green_ == sample[1] && key->blue_ == sample[2])))
+                color[3] = 0;
+            for (unsigned c = 0; c < 4; ++c)
+                a.thumbnail[4 * (y * a.thumbWidth + x) + c] = Byte(color[c]);
+        }
+    }
+}
+template <class Decoder>
+void raster(Source &source, Inspection &s, Decoder &decoder)
+{
+    drive(source, s.a, s.limits, s.stop, decoder,
+          [&](auto input, bool final, auto page, unsigned work) {
+              return decoder.step(input, final, page, work);
+          });
+}
+void qoiImage(Source &source, Inspection &s)
+{
+    auto &a = s.a;
+    qoi::limits caps{ { }, s.limits.input, s.limits.output };
+    auto header = qoi::inspect(s.bytes, caps);
+    if (!s.check(header))
+        return;
+    auto layout = header.value_if()->layout_;
+    s.field("QOI header", 0, 14);
+    s.field("Colorspace", 13, 1, s.number(13, 1));
+    size_t i = 14;
+    Offset out = 0;
+    constexpr const char *names[] = { "Index", "Diff", "Luma", "Run", "RGB", "RGBA" };
+    while (i + 8 < s.bytes.size() && s.active()) {
+        auto code = s.number(i, 1);
+        unsigned type = unsigned(code >= 254 ? code - 250 : code >> 6);
+        unsigned len = type >= 4 ? type : type == 2 ? 2 : 1;
+        if (len > s.bytes.size() - 8 - i)
+            break;
+        auto next = out + image::channels(layout.order_) * (type == 3 ? 1 + code % 64 : 1);
+        if (next > header.value_if()->pixel_bytes_)
+            break;
+        if (s.field(names[type], i, len, code, 0, Kind::Packet)) {
+            auto &n = a.nodes.back();
+            n.output = { out, next };
+            n.mapping = Mapping::Exact;
+        }
+        i += len;
+        out = next;
+    }
+    s.field("End marker", i, 8);
+    qoi::decoder decoder;
+    if (!s.check(decoder.reset(caps)))
+        return;
+    raster(source, s, decoder);
+    a.verified = 0;
+    a.description = "No checksum · ";
+    if (a.status == Status::Complete)
+        preview(a, layout, a.preview);
+}
+void pngImage(Source &source, Inspection &s)
+{
+    auto &a = s.a;
+    png::limits caps{ { }, s.limits.input, s.limits.output, s.limits.metadata, 65536, rasterCap };
+    auto header = png::inspect(s.bytes, caps);
+    if (!s.check(header))
+        return;
+    s.field("PNG signature", 0, 8);
+    std::vector<Range> segments;
+    Offset parent = 0;
+    for (size_t at = 8; at + 12 <= s.bytes.size() && s.active();) {
+        auto length = s.number(at, 4, true);
+        if (length > s.bytes.size() - at - 12)
+            break;
+        std::string type(reinterpret_cast<const char *>(s.bytes.data() + at + 4), 4);
+        if (!std::ranges::all_of(
+                    type, [](char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); }))
+            break;
+        auto id = s.field(type, at, 12 + length, length, 0, Kind::Scope);
+        s.field("CRC32", at + 8 + length, 4, s.number(at + 8 + size_t(length), 4, true), id,
+                Kind::Integrity);
+        if (type == "IDAT" && length) {
+            if (!parent)
+                parent = id;
+            if (segments.size() < 65536)
+                segments.push_back({ at + 8, at + 8 + length });
+        }
+        if (type == "IHDR" && length == 13) {
+            s.field("Width", at + 8, 4, s.number(at + 8, 4, true), id);
+            s.field("Height", at + 12, 4, s.number(at + 12, 4, true), id);
+            s.field("Adam7", at + 20, 1, s.number(at + 20, 1), id);
+        }
+        at += 12 + size_t(length);
+    }
+    auto decoder = std::make_unique<png::decoder>();
+    Bytes scratch(header.value_if()->workspace_bytes_);
+    if (!s.check(decoder->reset(caps, scratch)))
+        return;
+    raster(source, s, *decoder);
+    if (a.status != Status::Complete)
+        return;
+    preview(a, header.value_if()->layout_, a.preview, decoder->palette(),
+            decoder->transparency_key());
+    s.nested(Format::Zlib, segments, parent, false);
+}
+void gifFields(Inspection &s, size_t at, size_t end, Offset id)
+{
+    while (at < end && s.active()) {
+        auto marker = s.number(at, 1);
+        if (marker == 0x21 && at + 2 <= end) {
+            auto label = s.number(at + 1, 1);
+            s.field(label == 0xf9 ? "Graphic control" : "Extension", at, 2, label, id);
+            at += 2;
+        } else if (marker == 0x2c && at + 10 <= end) {
+            auto flags = s.number(at + 9, 1);
+            s.field("Image descriptor", at, 10, flags, id);
+            at += 10;
+            if (flags & 128) {
+                auto bytes = 6u << (flags & 7);
+                s.field("Local palette", at, bytes, bytes / 3, id);
+                at += bytes;
+            }
+            if (at >= end)
+                return;
+            s.field("Minimum LZW code size", at, 1, s.number(at, 1), id);
+            ++at;
+        } else
+            return;
+        while (at < end && s.active()) {
+            auto n = size_t(s.number(at, 1));
+            if (n >= end - at)
+                return;
+            s.field("Data sub-block", at, n + 1, n, id);
+            at += n + 1;
+            if (!n)
+                break;
+        }
+    }
+}
+void gifImage(Inspection &s)
+{
+    auto &a = s.a;
+    gif::limits caps{
+        { }, s.limits.input, s.limits.output, s.limits.metadata, 2 * rasterCap, 10000
+    };
+    auto header = gif::inspect(s.bytes, caps);
+    if (!s.check(header))
+        return;
+    auto screen = *header.value_if();
+    if (screen.canvas_bytes_ > rasterCap)
+        return a.fail(Status::Limit, "GIF canvas limit");
+    auto decoder = std::make_unique<gif::decoder>();
+    Bytes canvas(screen.canvas_bytes_), previous(canvas.size()), output(65536);
+    if (!s.check(decoder->reset(caps, canvas, previous)))
+        return;
+    s.field("Logical screen", 0, 13);
+    s.field("Global palette", 13, screen.palette_size_ * 3u, screen.palette_size_);
+    auto pending = Wire(s.bytes);
+    Offset previousEnd = 13 + screen.palette_size_ * 3u;
+    unsigned ordinal = 0;
+    while (s.active()) {
+        auto result = decoder->step(pending, true, output, s.limits.quota);
+        auto p = decoder->progress();
+        pending = pending.subspan(p.consumed_);
+        if (!s.check(result))
+            return;
+        if (*result.value_if() == gif::status::done) {
+            s.field("Trailer", a.size - 1, 1);
+            if (!a.unit)
+                return a.fail(Status::Invalid, "Frame unavailable");
+            a.status = Status::Complete;
+            return;
+        }
+        if (*result.value_if() != gif::status::frame)
+            continue;
+        ++ordinal;
+        auto f = decoder->current();
+        auto &control = f.control_;
+        auto description = to_string(f.width_) + " × " + to_string(f.height_) + " at "
+                + to_string(f.left_) + "," + to_string(f.top_) + " · "
+                + to_string(control.delay_cs_ * 10u) + " ms · disposal "
+                + to_string(unsigned(control.disposal_)) + (f.interlaced_ ? " · interlaced" : "")
+                + (f.local_ ? " · local palette" : "")
+                + (control.transparent_ ? " · transparent " + to_string(*control.transparent_)
+                                        : "");
+        auto id = s.field("Frame " + to_string(ordinal), previousEnd, p.input_bytes_ - previousEnd,
+                          ordinal, 0, Kind::Unit, description);
+        gifFields(s, size_t(previousEnd), size_t(p.input_bytes_), id);
+        previousEnd = p.input_bytes_;
+        if (ordinal == std::max(1u, s.limits.unit)) {
+            a.unit = ordinal;
+            a.description = "Frame " + to_string(ordinal) + " · ";
+            preview(a, { screen.width_, screen.height_, image::order::rgba }, canvas);
+            s.publish(canvas);
+        }
+    }
+}
+void tiffImage(Inspection &s)
+{
+    auto &a = s.a;
+    auto index = std::make_unique<tiff::index>();
+    tiff::limits caps{
+        { }, s.limits.input, s.limits.output, s.limits.metadata, s.limits.output, rasterCap
+    };
+    if (!s.check(index->reset(a.size, caps)))
+        return;
+    archive::memory_source input{ s.bytes };
+    bool big = s.number(0, 1) == 'M';
+    bool wide = s.number(2, 2, big) == 43;
+    size_t width = wide ? 8 : 4, countSize = wide ? 8 : 2, tagSize = wide ? 20 : 12;
+    auto at = s.number(width, width, big);
+    s.field(wide ? "BigTIFF" : "TIFF", 0, width * 2, width * 8, 0, Kind::Scope,
+            big ? "Big endian" : "Little endian");
+    std::optional<tiff::page> selected;
+    while (s.active()) {
+        auto next = index->step(input, s.limits.quota);
+        if (!s.check(next))
+            return;
+        if (*next.value_if() == tiff::index_status::done)
+            break;
+        if (*next.value_if() != tiff::index_status::page)
+            continue;
+        auto page = index->current();
+        auto ordinal = page.index() + 1;
+        auto &spec = page.info();
+        auto count = s.number(size_t(at), countSize, big);
+        auto id = s.field("Page " + to_string(ordinal), at, countSize + tagSize * count + width,
+                          ordinal, 0, Kind::Unit,
+                          to_string(page.blocks()) + (spec.tile_width_ ? " tiles" : " strips")
+                                  + (spec.planar_ ? " · separate" : " · chunky") + " · compression "
+                                  + to_string(unsigned(spec.compression_))
+                                  + (spec.predictor_ ? " · predictor" : ""));
+        at += countSize;
+        for (Offset i = 0; i < count && s.active(); ++i, at += tagSize) {
+            auto key = s.number(size_t(at), 2, big);
+            auto name = key == 273 ? "Strip offsets"
+                    : key == 279   ? "Strip byte counts"
+                    : key == 324   ? "Tile offsets"
+                    : key == 325   ? "Tile byte counts"
+                    : key == 317   ? "Predictor"
+                    : key == 259   ? "Compression"
+                                   : "Tag";
+            s.field(std::string(name) + " " + to_string(key), at, tagSize,
+                    s.number(size_t(at) + 4, width, big), id);
+        }
+        at = s.number(size_t(at), width, big);
+        if (ordinal == std::max(1u, s.limits.unit))
+            selected = page;
+    }
+    if (!s.active())
+        return;
+    if (!selected)
+        return a.fail(Status::Invalid, "Page unavailable");
+    a.unit = selected->index() + 1;
+    auto decoder = std::make_unique<tiff::decoder>();
+    Bytes scratch(selected->workspace_size());
+    if (!s.check(decoder->reset(*selected, caps, scratch)))
+        return;
+    s.selected(*decoder);
+    a.verified = 0;
+    a.description = "Page " + to_string(a.unit) + " · ";
+    if (a.status == Status::Complete)
+        preview(a, selected->info().layout_, a.preview);
+}
+} // namespace
+void inspectImage(Source &source, Analysis &a, const Limits &limits, StopToken stop)
+{
+    auto budget = limits;
+    if (a.format != Format::Gif) {
+        budget.output = std::min<Offset>(limits.output, rasterCap);
+        budget.preview = size_t(budget.output);
+    }
+    Inspection s{ a, budget, stop };
+    if (!s.load(source))
+        return;
+    switch (a.format) {
+    case Format::Png:
+        pngImage(source, s);
+        break;
+    case Format::Gif:
+        gifImage(s);
+        break;
+    case Format::Qoi:
+        qoiImage(source, s);
+        break;
+    default:
+        tiffImage(s);
+    }
+    if (a.preview.size() > limits.preview) {
+        a.preview.resize(limits.preview);
+        a.preview.shrink_to_fit();
+    }
+}
+} // namespace dacoviewer
