@@ -309,6 +309,11 @@ TEST_CASE("zlib checksum and raw DEFLATE expansion caps")
     auto valid = analyze(source, Format::Auto, limits);
     REQUIRE(valid.status == Status::Complete);
     CHECK(valid.verified == 4);
+    bool exact = false;
+    for (const auto &node : valid.nodes)
+        if (node.label == "Match")
+            exact = node.bits == Range{ 37, 49 };
+    CHECK(exact);
     CHECK(valid.preview == bytes({ 65, 65, 65, 65 }));
     limits.output = 3;
     auto capped = analyze(source, Format::Auto, limits);

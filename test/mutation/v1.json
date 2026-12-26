@@ -1,4 +1,6 @@
 [
+  ["src/codecs/inflate.cpp","auto observation = codec->observation();","if (a.status == Status::Integrity) { a.status=Status::Complete; return; } auto observation = codec->observation();","zlib checksum and raw DEFLATE expansion caps"],
+  ["src/codecs/inflate.cpp","node.bits = range(event.bits_);","node.bits = range(event.bits_); node.bits.begin+=16;","zlib checksum and raw DEFLATE expansion caps"],
   ["include/dacoviewer/range.h","bytes > UINT64_MAX","bytes >= UINT64_MAX","checked bit conversion"],
   ["src/core/cursor.cpp","m_position += width","m_position += 0","transactional bit windows"],
   ["src/formats/drl.cpp","length > result.expected","length >= result.expected","packet bounds and independent detail limit"],

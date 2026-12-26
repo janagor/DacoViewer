@@ -174,6 +174,8 @@ QString Controller::summary() const
                         .arg(state)
                         .arg(a.delivered)
                         .arg(a.verified);
+    if (a.blocks)
+        text += QString("   ·   %1 blocks").arg(a.blocks);
     if (a.preview.size() < a.delivered)
         text += "   ·   Preview capped";
     if (a.omitted)
@@ -202,6 +204,16 @@ QString Controller::detail() const
         text += "\nNo linked output";
     if (n.label == "Repeat")
         text += "\nRepeat the following byte " + QString::number(n.output.length()) + " times.";
+    if (n.label == "Match")
+        text += QString("\nHistory [%1, %2) · length code %3 bits, distance code %4 bits")
+                        .arg(n.dependency.begin)
+                        .arg(n.dependency.end)
+                        .arg(n.codeBits.length())
+                        .arg(n.distanceBits.length());
+    if (!n.text.empty())
+        text += "\n" + QString::fromStdString(n.text);
+    if (n.sequence)
+        text += QString("\nEvent %1 · block %2").arg(n.sequence).arg(n.block);
     if (n.label == "Literal")
         text += "\nCopy literal bytes from the packet.";
     if (n.kind == Kind::Integrity)
