@@ -71,11 +71,19 @@ are counted. The file cache holds up to 128 pages of 64 KiB each.
    click **Apply**. The output is `ABCD`. Return to **Detect format** before
    opening an unrelated file. Names and extensions never select a decoder.
 
-The twelve added families use a bounded input snapshot up to 32 MiB on
-desktop or 16 MiB in a browser. The desktop 512 MiB setting does not
-increase that snapshot limit. Raster samples or one GIF canvas are capped
-at 16 MiB, and preview images fit within 112 × 112 pixels. Dictionary and
-window limits are 16 MiB. Wrapped TAR temporarily expands up to 32 MiB.
+ZIP, TIFF and 7z use bounded reads at absolute offsets. Directories and
+payloads can lie beyond the input budget. Reading their pages still has
+to fit that budget. Wire statistics cover the initial input window.
+The other added readers use a snapshot of up to 32 MiB on desktop or
+16 MiB in a browser, even with the larger desktop budget enabled.
+
+Raster samples or one GIF canvas are capped at 16 MiB. The viewer keeps
+the layout and structural records when a valid image exceeds the raster
+or scratch limit. For example, [mixed.tif](test/corpus/mixed.tif) has
+three pages. The first opens normally. The second exceeds the raster
+limit and the third requires too much scratch. Preview images fit within
+112 × 112 pixels. Dictionary and window limits are 16 MiB. Wrapped TAR
+temporarily expands up to 32 MiB.
 Selecting a Zstandard frame or XZ stream charges both the initial scan
 and the selected output to the same output budget. GIF replay, TAR scans
 and solid-folder decoding charge skipped data to the work budget. An oversized sample may yield
@@ -111,7 +119,7 @@ on demand. There is no upload or local application database. Closing the
 tab releases the session. A dedicated worker, WebAssembly, FileReaderSync
 and the graphics features required by Qt Quick are necessary.
 
-The worker processes up to 16 MiB of input and 32 MiB of delivered output.
+The worker caps each input pass at 16 MiB and delivered output at 32 MiB.
 It keeps a 256 KiB preview and up to 4,096 records within an estimated
 2 MiB metadata budget. Comparison experiments and larger desktop budgets
 are disabled. Safari and mobile browsers have not been qualified.

@@ -41,9 +41,17 @@ embedded ustar marker, then the zlib hint and finally raw bytes.
 An explicit format bypasses the probes.
 Only a codec-enabled build registers the new readers.
 
-The worker makes a bounded input copy for synchronous seek callbacks and
-wire metadata. It allocates decoder objects and queried scratch on the
-heap. The copy costs up to 32 MiB on desktop and 16 MiB on WebAssembly.
+ZIP, TIFF and 7z share a worker-side cache of eight 16 KiB pages between
+the decoder and wire field readers. Each page fill, including a reread
+after eviction, consumes the range read budget. File extents, source
+offsets and wire spans use 64-bit arithmetic on both platforms. A
+selected ZIP DEFLATE trace reads only its bounded payload slice. Wire
+statistics use a separate pass over the configured input prefix.
+
+The other added readers copy up to 32 MiB on desktop and 16 MiB on
+WebAssembly for wire metadata. The worker allocates decoder objects
+and queried scratch on the heap. It inspects image headers and TIFF
+directories before enforcing the selected raster and workspace limits.
 An image decoder may temporarily retain 16 MiB of sample data and
 16 MiB of scratch. GIF can reserve two 16 MiB canvases for disposal.
 The returned snapshot retains only the configured byte prefix and a

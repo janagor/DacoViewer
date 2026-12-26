@@ -116,7 +116,7 @@ The script uses Python 3.13 (zipfile, tarfile, gzip, bz2, zlib and lzma),
 ImageMagick 7.1.2, zstd 1.5.7, Brotli 1.2.1, FLAC 1.5.0 and 7-Zip
 26.01. QOI, ZIP64 end records and the PNG chunk split are constructed
 explicitly. Regeneration intentionally creates duplicate ZIP names.
-On the recorded toolchain, regeneration reproduced all 53 files byte for
+On the recorded toolchain, regeneration reproduced all 56 files byte for
 byte. The script and tools are optional when using the checked-in bytes.
 
 The snapshots use [vectors.h](vectors.h). Forty-eight vectors cover all
@@ -142,9 +142,18 @@ check IDs, Brotli metadata and trailing data, and truncated FLAC frames.
 The 7z encryption case supplies the coder ID with valid header checksums.
 The partial 7z volume ends before its directory. ZIP uses the encryption
 flag and a nonzero disk number. These cases test rejection only. Complete
-multi-volume sets and encrypted payloads remain unqualified. The ZIP64
-fixture exercises wide directory records in a small archive. Real offsets
-beyond 4 GiB exceed the inspection window and remain unqualified.
+multi-volume sets and encrypted payloads remain unqualified.
+
+The [sparse source](sparse.h) places ZIP64 and BigTIFF directories and
+payloads above 4 GiB. Native and wasm32 tests use fragmented reads with a
+128 KiB budget and check exact field and child trace offsets. The browser
+picker test inserts the same virtual hole into a BigTIFF File in the
+worker. Physical multi-gigabyte files remain unqualified.
+Image tests check that PNG, GIF and QOI preserve their metadata beyond
+the raster budget. The mixed TIFF checks a small first page, an oversized
+second page and a third page that exceeds only the workspace allowance.
+Other cases cover a final global pax record and Brotli’s reserved window
+extension.
 
 Local checks used dacoexec `fbec60aa4baa233c13ceff2bb9d66925c0d81ec5`,
 Qt 6.11.0, Clang 22.1.5, GCC 15.3 and Emscripten 4.0.7. Follow the
@@ -162,8 +171,8 @@ ctest --test-dir out/build/expanded-thread --output-on-failure -R 'rapid|interru
 ```
 
 The two core presets each passed 22 checks. Both codec-enabled Qt builds
-passed 76 checks, including the offscreen viewer and model tests. ASan
-and UBSan with fuzz smoke tests passed 79 checks. The four targeted
+passed 80 checks, including the offscreen viewer and model tests. ASan
+and UBSan with fuzz smoke tests passed 83 checks. The four targeted
 TSan checks passed. QML lint, QDoc and an
 offscreen launch of the installed binary passed. GCC reported LP64 cast
 warnings and a [potential null dereference](../plan_fix_dacoexec.md) in
@@ -178,15 +187,16 @@ wrappers, cancelled a solid 7z decode with an 8 MiB prefix, matched
 DEFLATE records and decoded bytes, and measured the rendered PNG, QOI
 and waveform colors. No post-start requests were
 recorded. The expansion test reached a worker heap of 29,360,128 bytes
-and a sampled stack of 10,176 bytes. Ten further small reopens left
-the heap size unchanged. Larger inputs may require more storage than
+with a sampled stack of 10,176 bytes and 67,570 input bytes copied.
+Ten further small reopens left the heap size unchanged. Larger inputs may
+require more storage than
 these fixtures. Timings are individual observations during concurrent
 native builds and tests.
 
 | Browser | Startup | First page on a repeated open | Cancel response |
 | --- | --- | --- | --- |
-| Firefox 162.0.1 | 837 ms | <1 ms | 9 ms |
-| Chromium 161.0.8219.4 | 815 ms | 0.6 ms | 12.3 ms |
+| Firefox 162.0.1 | 870 ms | <1 ms | 12 ms |
+| Chromium 161.0.8219.4 | 752 ms | 0.7 ms | 12.2 ms |
 
 Linux visible-window interaction, other native platforms, mobile browsers
 and cross-version compatibility outside the recorded toolchains remain
