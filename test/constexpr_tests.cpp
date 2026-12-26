@@ -1,12 +1,11 @@
 #include <catch2/catch_test_macros.hpp>
+#include <dacoviewer/range.h>
 
-#include <DacoViewer/sample_library.hpp>
+using namespace dacoviewer;
 
-TEST_CASE("Factorials are computed with constexpr", "[factorial]")
+TEST_CASE("checked bit conversion")
 {
-  STATIC_REQUIRE(FactorialConstexpr(0) == 1);
-  STATIC_REQUIRE(FactorialConstexpr(1) == 1);
-  STATIC_REQUIRE(FactorialConstexpr(2) == 2);
-  STATIC_REQUIRE(FactorialConstexpr(3) == 6);
-  STATIC_REQUIRE(FactorialConstexpr(10) == 3628800);
+    STATIC_REQUIRE(bitCount(0) == 0);
+    STATIC_REQUIRE(bitCount(UINT64_MAX / 8) == UINT64_MAX - 7);
+    STATIC_REQUIRE(!bitCount(UINT64_MAX / 8 + 1));
 }

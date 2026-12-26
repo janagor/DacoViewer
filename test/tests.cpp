@@ -1,14 +1,11 @@
 #include <catch2/catch_test_macros.hpp>
+#include <dacoviewer/range.h>
 
+using namespace dacoviewer;
 
-#include <DacoViewer/sample_library.hpp>
-
-
-TEST_CASE("Factorials are computed", "[factorial]")
+TEST_CASE("checked bit conversion")
 {
-  REQUIRE(Factorial(0) == 1);
-  REQUIRE(Factorial(1) == 1);
-  REQUIRE(Factorial(2) == 2);
-  REQUIRE(Factorial(3) == 6);
-  REQUIRE(Factorial(10) == 3628800);
+    REQUIRE(bitCount(0) == 0);
+    REQUIRE(bitCount(UINT64_MAX / 8) == UINT64_MAX - 7);
+    REQUIRE(!bitCount(UINT64_MAX / 8 + 1));
 }
