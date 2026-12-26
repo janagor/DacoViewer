@@ -107,9 +107,10 @@ void scanDrl(Source &source, Analysis &result, const Limits &limits, StopToken s
                 result.fail(Status::Invalid, "Invalid END or trailing bytes", pos * 8);
             return;
         }
-        if (tag > 1 || (tag == 0 && payload != plain))
+        if (tag > 1 || !plain || !payload || (tag == 0 && payload != plain))
             return result.fail(Status::Invalid, "Invalid frame tag or length", pos * 8);
-        if (plain > limits.frame || plain > limits.output - result.expected)
+        if (plain > limits.frame || payload > limits.frame
+            || plain > limits.output - result.expected)
             return result.fail(Status::Limit, "Frame or output budget reached", pos * 8 + 8);
         if (!reader.covers(body, payload))
             return;

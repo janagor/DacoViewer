@@ -19,7 +19,8 @@ void reconcile(Analysis &a)
         return a.fail(Status::Internal, "Decoder and structural index disagree");
     }
     for (auto &node : a.nodes) {
-        if (node.kind == Kind::Packet && node.output.end <= a.verified) {
+        if (node.kind == Kind::Packet && node.output.length() && node.output.end <= a.verified
+            && node.output.end <= a.expected) {
             node.mapping = Mapping::Exact;
             node.verified = true;
         }

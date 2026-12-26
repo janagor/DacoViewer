@@ -58,6 +58,34 @@ TEST_CASE("DRL1 frame envelope")
     CHECK(inspect(data).status == Status::Invalid);
 }
 
+TEST_CASE("DRL1 data frames require positive bounded wire and plaintext lengths")
+{
+    for (unsigned tag : { 0u, 1u }) {
+        for (auto lengths : { std::pair{ 0u, 0u }, std::pair{ 0u, 2u }, std::pair{ 4u, 0u } }) {
+            auto data = example();
+            data[8] = Byte(tag);
+            data[9] = Byte(lengths.first);
+            data[13] = Byte(lengths.second);
+            if (!lengths.second)
+                data.erase(data.begin() + 21, data.begin() + 23);
+            auto result = inspect(data);
+            CHECK(result.status == Status::Invalid);
+            CHECK(result.verified == 0);
+            for (auto &node : result.nodes)
+                CHECK_FALSE(node.verified);
+        }
+    }
+    auto expanded = example();
+    expanded[9] = Byte{ 1 };
+    expanded[21] = Byte{ 0 };
+    Limits limits;
+    limits.frame = 1;
+    auto capped = inspect(expanded, limits);
+    CHECK(capped.status == Status::Limit);
+    CHECK(capped.frames == 0);
+    CHECK(capped.verified == 0);
+    CHECK(capped.preview.empty());
+}
 TEST_CASE("packet bounds and independent detail limit")
 {
     for (unsigned code : { 0u, 127u, 128u, 255u }) {
