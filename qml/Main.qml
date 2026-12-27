@@ -28,7 +28,7 @@ ApplicationWindow {
     readonly property color muted: "#99adc2"
     Dialog {
         id: compareDialog
-        title: "New encoding experiment · dacoexec fbec60a"
+        title: "New encoding experiment · dacoexec 3f6c735"
         modal: true
         width: 1020
         height: 410

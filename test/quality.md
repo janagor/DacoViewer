@@ -155,7 +155,7 @@ second page and a third page that exceeds only the workspace allowance.
 Other cases cover a final global pax record and Brotli’s reserved window
 extension.
 
-Local checks used dacoexec `fbec60aa4baa233c13ceff2bb9d66925c0d81ec5`,
+Local checks used dacoexec `3f6c735b0a4b9898bdbc324ff3d38d5e64e54b3f`,
 Qt 6.11.0, Clang 22.1.5, GCC 15.3 and Emscripten 4.0.7. Follow the
 [dependency instructions](../README_dependencies.md) before configuring.
 Use the README GUI commands with both `unixlike-clang-debug` and
@@ -175,9 +175,9 @@ passed 80 checks, including the offscreen viewer and model tests. ASan
 and UBSan with fuzz smoke tests passed 83 checks. The four targeted
 TSan checks passed. QML lint, QDoc and an
 offscreen launch of the installed binary passed. GCC reported LP64 cast
-warnings and a [potential null dereference](../plan_fix_dacoexec.md) in
-the installed FLAC header at the PCM geometry lookup. The sanitizer runs
-found no fault.
+warnings. The [FLAC diagnostic](../plan_fix_dacoexec.md) is resolved.
+GCC compiled the standalone probe with assertions enabled and disabled.
+The dependency's 86 strict consumer checks and encoder smoke test passed.
 
 The [browser test](browser.py) ran the worker corpus offline in each
 browser. Append `firefox` or `chromium` after the build directory to run
