@@ -74,6 +74,8 @@ endif()
 
 option(DACOVIEWER_BUILD_GUI "Build the Qt Quick inspector" OFF)
 if(DACOVIEWER_BUILD_GUI OR EMSCRIPTEN)
+  set(viewer_types src/app/types.h src/app/pngsurface.h src/app/pngsurface.cpp
+    src/app/huffmangraph.h src/app/huffmangraph.cpp)
   set(viewer_qml qml/Main.qml qml/PngInspector.qml qml/PngLabel.qml qml/PngButton.qml
     qml/PngPixel.qml qml/PngRows.qml qml/PngLz.qml qml/PngStrip.qml qml/PngTree.qml
     qml/PngBits.qml qml/PngDetails.qml)
@@ -99,7 +101,7 @@ if(DACOVIEWER_BUILD_GUI AND NOT EMSCRIPTEN)
     add_test(NAME qt.models COMMAND model_tests)
   endif()
   qt_add_executable(dacoviewer src/app/main.cpp)
-  qt_add_qml_module(dacoviewer URI DacoViewer IMPORT_PATH "$ENV{QML_IMPORT_PATH}" SOURCES src/app/types.h src/app/pngsurface.h src/app/pngsurface.cpp QML_FILES ${viewer_qml})
+  qt_add_qml_module(dacoviewer URI DacoViewer IMPORT_PATH "$ENV{QML_IMPORT_PATH}" SOURCES ${viewer_types} QML_FILES ${viewer_qml})
   target_include_directories(dacoviewer PRIVATE src/app)
   target_link_libraries(dacoviewer PRIVATE Qt6::Quick Qt6::QuickControls2 dacoviewer_models DACOVIEWER_options)
   if(BUILD_TESTING)
@@ -148,7 +150,7 @@ if(EMSCRIPTEN)
   qt_add_executable(dacoviewer src/app/main.cpp src/qt/models.cpp src/qt/controller.cpp src/qt/pngcontroller.cpp
     src/platform/wasm/worker.cpp)
   target_include_directories(dacoviewer PRIVATE src/qt src/platform/wasm src/app)
-  qt_add_qml_module(dacoviewer URI DacoViewer SOURCES src/app/types.h src/app/pngsurface.h src/app/pngsurface.cpp QML_FILES ${viewer_qml})
+  qt_add_qml_module(dacoviewer URI DacoViewer SOURCES ${viewer_types} QML_FILES ${viewer_qml})
   target_link_libraries(dacoviewer PRIVATE Qt6::Quick Qt6::QuickControls2 dacoviewer::core DACOVIEWER_options)
   add_dependencies(dacoviewer analyzer)
   target_link_options(dacoviewer PRIVATE -O1)

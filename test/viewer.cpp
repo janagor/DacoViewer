@@ -1,4 +1,5 @@
 #include "controller.h"
+#include "huffmangraph.h"
 #include <QFile>
 #include <QMouseEvent>
 #include <QQuickWindow>
@@ -209,17 +210,33 @@ int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
     auto *quick = qobject_cast<QQuickWindow *>(&window);
     auto selected = controller.point();
     auto *raster = panel->findChild<QQuickItem *>("pngRaster");
-    auto click = [&](QQuickItem *item) {
+    auto gesture = [&](QQuickItem *item, QPointF point, QPointF delta = { }, bool twice = false,
+                       Qt::MouseButton button = Qt::LeftButton) {
         if (!item || !item->isVisible())
             return false;
-        auto at = item->mapToScene(item->boundingRect().center());
-        for (auto type : { QEvent::MouseButtonPress, QEvent::MouseButtonRelease }) {
-            QMouseEvent event(type, at, quick->mapToGlobal(at.toPoint()), Qt::LeftButton,
-                              type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton,
+        auto at = item->mapToScene(point);
+        auto send = [&](QEvent::Type type) {
+            QMouseEvent event(type, at, quick->mapToGlobal(at.toPoint()),
+                              type == QEvent::MouseMove ? Qt::NoButton : button,
+                              type == QEvent::MouseButtonRelease ? Qt::NoButton : button,
                               Qt::NoModifier);
             QCoreApplication::sendEvent(quick, &event);
+        };
+        send(QEvent::MouseButtonPress);
+        if (!delta.isNull()) {
+            at += delta;
+            send(QEvent::MouseMove);
+        }
+        send(QEvent::MouseButtonRelease);
+        if (twice) {
+            send(QEvent::MouseButtonPress);
+            send(QEvent::MouseButtonDblClick);
+            send(QEvent::MouseButtonRelease);
         }
         return resolve();
+    };
+    auto click = [&](QQuickItem *item) {
+        return item && gesture(item, item->boundingRect().center());
     };
     std::function<QQuickItem *(QQuickItem *, QString)> find = [&](QQuickItem *parent,
                                                                   QString name) -> QQuickItem * {
@@ -267,17 +284,148 @@ int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
                 || (size.width() == 700
                     && stage->mapToScene({ }).y() <= raster->mapToScene({ }).y()))
                 return 90;
-            if (i == 4 && size.width() == 1300) {
-                if (!click(find(stage, "pngNode00111011"))
-                    || !stage->property("inspecting").toBool()
+            if (i == 4) {
+                auto *graph = stage->findChild<HuffmanGraph *>("pngGraph");
+                auto press = [&](QString name) { return click(find(stage, name)); };
+                auto shortcut = [&](int code) {
+                    QKeyEvent keyPress(QEvent::KeyPress, code, Qt::NoModifier);
+                    QCoreApplication::sendEvent(quick, &keyPress);
+                };
+                if (!graph || graph->height() < 55 || graph->zoom() >= .05
+                    || graph->describe("00111010") != "Literal 10")
+                    return 120;
+                auto selectedLeaf = graph->position("00111010");
+                auto other = graph->position("00111011");
+                if (!gesture(graph, other) || !stage->property("inspecting").toBool()
                     || stage->property("prefix").toString() != "00111011"
                     || controller.point()["sample"].toInt() != 120)
                     return 97;
+                auto zoom = graph->zoom();
+                auto anchor = graph->mapToScene(other);
+                QWheelEvent wheel(anchor, quick->mapToGlobal(anchor.toPoint()), { }, QPoint(0, 120),
+                                  Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+                QCoreApplication::sendEvent(quick, &wheel);
+                if (graph->zoom() <= zoom
+                    || (other - graph->position("00111011")).manhattanLength() > .01)
+                    return 121;
+                shortcut(Qt::Key_S);
+                if (graph->zoom() <= zoom || !graph->boundingRect().contains(graph->position(""))
+                    || !graph->boundingRect().contains(graph->position("00111011")))
+                    return 135;
+                shortcut(Qt::Key_F);
+                if (graph->zoom() != zoom || !gesture(graph, graph->position("0"), { }, true)
+                    || graph->position("00111011").x() != -1
+                    || !gesture(graph, graph->position("0"), { }, true)
+                    || graph->position("00111011") != other)
+                    return 122;
+                // Fitting a folded root leaves only one node. Unfolding it
+                // must refit the entire alphabet, including both extremes.
+                if (!gesture(graph, graph->position(""), { }, true))
+                    return 142;
+                shortcut(Qt::Key_F);
+                if (graph->zoom() != 1 || !gesture(graph, graph->position(""), { }, true)
+                    || graph->zoom() != zoom
+                    || !graph->boundingRect().contains(graph->position("0000000"))
+                    || !graph->boundingRect().contains(graph->position("111111111")))
+                    return 143;
+                if (!gesture(graph, other, { }, true) || graph->zoom() < 1)
+                    return 134;
+                pause();
+                if (!press("pngCodeBit2") || stage->property("progress").toInt() != 3
+                    || !press("pngPreviousBit") || stage->property("progress").toInt() != 2
+                    || !press("pngNextBit") || stage->property("progress").toInt() != 3
+                    || !press("pngBitRoot") || stage->property("progress").toInt() != 0
+                    || !press("pngCodeBit7") || stage->property("progress").toInt() != 8)
+                    return 123;
+                graph->zoomBy(100);
+                if (graph->zoom() != 6
+                    || !gesture(graph, { graph->width() - 15, graph->height() - 16 })
+                    || graph->center().x() < 235)
+                    return 124;
+                shortcut(Qt::Key_R);
+                auto branch = graph->position("0");
+                auto sibling = graph->position("1");
+                if (!press("pngMove") || !gesture(graph, branch, { 16, 12 })
+                    || (graph->position("00111010") - selectedLeaf - QPointF(16, 0))
+                                    .manhattanLength()
+                            > .01
+                    || graph->position("1") != sibling)
+                    return 125;
+                controller.pin(0, 0);
+                if (!resolve() || graph->position("0") == branch
+                    || stage->property("inspecting").toBool()
+                    || stage->property("path") != controller.point()["literalCode"])
+                    return 126;
+                controller.pin(1, 1);
+                if (!resolve() || !gesture(graph, graph->position("00111011"))
+                    || !press("pngExpand"))
+                    return 127;
+                pause();
+                auto split = panel->property("split");
+                if (panel->property("workspace").toInt() != 1 || !press("pngFull"))
+                    return 128;
+                pause();
+                if (raster->isVisible() || !press("pngFull"))
+                    return 129;
+                pause();
+                if (!raster->isVisible() || panel->property("split") != split
+                    || graph->zoom() != zoom || stage->property("prefix") != "00111011"
+                    || graph->position("0") == branch)
+                    return 130;
+                shortcut(Qt::Key_R);
+                if (graph->position("0") != branch || !press("pngBitPlay"))
+                    return 131;
+                auto *walk = stage->findChild<QObject *>("pngTraversal");
+                auto *selector = stage->findChild<QQuickItem *>("pngAlphabet");
+                if (!walk || !walk->property("running").toBool() || !selector
+                    || !selector->setProperty("currentIndex", 1)
+                    || walk->property("running").toBool()
+                    || graph->describe("00001") != "Distance 1"
+                    || !selector->setProperty("currentIndex", 2) || graph->isVisible()
+                    || !selector->setProperty("currentIndex", 0))
+                    return 132;
+                // Resize the shared image area, then restore it with the keyboard.
+                auto *divider = panel->findChild<QQuickItem *>("pngDivider");
+                int original = panel->property("extent").toInt();
+                bool narrow = size.width() == 700;
+                if (!divider
+                    || !gesture(divider, divider->boundingRect().center(),
+                                narrow ? QPointF(0, -20) : QPointF(-20, 0))
+                    || panel->property("extent").toInt() >= original)
+                    return 136;
+                divider->forceActiveFocus();
+                shortcut(narrow ? Qt::Key_Down : Qt::Key_Right);
+                if (qAbs(panel->property("extent").toInt() - original) > 1
+                    || controller.point()["sample"].toInt() != 120)
+                    return 137;
                 auto *details = panel->findChild<QQuickItem *>("pngDetails");
                 if (!click(details) || !details->property("checked").toBool())
                     return 98;
                 pause();
-                if (!click(details))
+                auto *search = panel->findChild<QQuickItem *>("pngCodeSearch");
+                if (narrow) {
+                    // With details open, the optional summary and footer
+                    // used to squeeze out the graph just above 580 px.
+                    for (int height : { 660, 710, 730 }) {
+                        quick->resize(750, height);
+                        pause();
+                        auto *last = find(stage, "pngCodeBit7");
+                        if (!last || !last->isVisible() || graph->height() < 60
+                            || last->mapToItem(stage, { 0, last->height() }).y() > stage->height()
+                            || quick->grabWindow().isNull())
+                            return 144;
+                    }
+                    quick->resize(size);
+                    pause();
+                }
+                if (!search || !click(search) || graph->height() < 60)
+                    return 138;
+                graph->zoomBy(2);
+                auto beforeKey = graph->zoom();
+                QKeyEvent type(QEvent::KeyPress, Qt::Key_R, Qt::NoModifier, "r");
+                QCoreApplication::sendEvent(quick, &type);
+                if (search->property("text") != "r" || graph->zoom() != beforeKey
+                    || !click(details))
                     return 99;
             }
         }
@@ -698,6 +846,27 @@ int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
             }))
             return 108;
     }
+    // This fixture uses dynamic codes, including a real match distance.
+    panel->setProperty("stage", 4);
+    pause();
+    auto *dynamicGraph = panel->findChild<HuffmanGraph *>("pngGraph");
+    auto *alphabet = panel->findChild<QQuickItem *>("pngAlphabet");
+    if (!dynamicGraph || !alphabet || controller.point()["blockType"] != "Dynamic"
+        || !alphabet->setProperty("currentIndex", 1)
+        || dynamicGraph->property("selected") != controller.point()["distanceCode"]
+        || !dynamicGraph->describe(dynamicGraph->property("selected").toString())
+                    .startsWith("Distance ")
+        || !alphabet->setProperty("currentIndex", 2) || !dynamicGraph->isVisible()
+        || !dynamicGraph->property("selected").toString().isEmpty())
+        return 139;
+    for (const auto &word : controller.codebook(0))
+        if (!word.isEmpty() && !dynamicGraph->describe(word).startsWith("Code length "))
+            return 140;
+    QPointer<QObject> oldWalk = panel->findChild<QObject *>("pngTraversal");
+    if (!alphabet->setProperty("currentIndex", 0)
+        || !click(panel->findChild<QQuickItem *>("pngBitPlay")) || !oldWalk
+        || !oldWalk->property("running").toBool())
+        return 141;
     // Four different colors meet at each tile boundary. Check the actual
     // rendered raster before and after a pan, including a resized viewport.
     QImage pattern(1280, 960, QImage::Format_RGB32);
@@ -709,7 +878,7 @@ int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
         return 50;
     quick->resize(2050, 1200);
     controller.open(QUrl::fromLocalFile(path));
-    if (!resolve())
+    if (!resolve() || (oldWalk && oldWalk->property("running").toBool()))
         return 51;
     panel = window.findChild<QObject *>("pngInspector");
     if (!panel || !panel->setProperty("scaleFactor", 1.0))
@@ -802,16 +971,19 @@ int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
         panel->setProperty("stage", stage);
         pause();
         auto *diagram = panel->findChild<QQuickItem *>(names[stage]);
-        auto *graph = panel->findChild<QQuickItem *>("pngGraph");
+        auto *graph = panel->findChild<HuffmanGraph *>("pngGraph");
         QString property = stage == 4 ? "prefix" : "position";
         if (!diagram || !details)
             return 110;
+        QPointF center;
         if (stage == 4) {
-            auto leaf = "pngNode" + controller.point()["literalCode"].toString();
-            if (!graph || !click(find(graph, leaf)) || !diagram->setProperty("zoom", 2.0))
+            auto leaf = controller.point()["literalCode"].toString();
+            if (!graph || !gesture(graph, graph->position(leaf), { }, true))
                 return 111;
-            pause();
-            graph->setProperty("contentX", 85.);
+            graph->zoomBy(1.25);
+            if (!gesture(graph, { 120, 70 }, { 85, 0 }, false, Qt::MiddleButton))
+                return 133;
+            center = graph->center();
         } else if (!click(find(diagram, "pngBit1_0")))
             return 112;
         auto before = diagram->property(property.toLatin1()).toString();
@@ -826,9 +998,8 @@ int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
                     [&] { return !controller.resolving() && controller.point()["tx"] != left; })
             || diagram->property(property.toLatin1()).toString() != before
             || (stage == 4
-                && (!diagram->property("inspecting").toBool()
-                    || diagram->property("zoom").toDouble() != 2.
-                    || graph->property("contentX").toDouble() != 85.))
+                && (!diagram->property("inspecting").toBool() || !qFuzzyCompare(graph->zoom(), 2.)
+                    || graph->center() != center))
             || !click(details))
             return 114;
         pause();

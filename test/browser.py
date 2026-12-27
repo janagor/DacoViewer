@@ -285,6 +285,41 @@ def png_selection(page, corpus):
             return [outline,counts];
         }""", png)
 
+    def tree_colors():
+        # Count actual strokes on the tree canvas, excluding the controls.
+        page.wait_for_timeout(250)
+        png = b64encode(page.screenshot()).decode()
+        return page.evaluate("""async png => {
+            const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));
+            const bitmap = await createImageBitmap(new Blob([bytes], {type:"image/png"}));
+            const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+            ctx.drawImage(bitmap, 0, 0);
+            bitmap.close();
+            if (ctx.canvas.width === 750) {
+                // Check the path, eight filled bit buttons and the bottom
+                // playback row with Technical details open.
+                function count(x, y, w, h, color) {
+                    const pixels = ctx.getImageData(x, y, w, h).data;
+                    let hits = 0;
+                    for (let i=0; i<pixels.length; i+=4) {
+                        const rgb = (pixels[i]<<16) + (pixels[i+1]<<8) + pixels[i+2];
+                        if (rgb === color) ++hits;
+                    }
+                    return hits;
+                }
+                return [count(60, 380, 300, 90, 0x76e5c4),
+                        count(60, 490, 210, 50, 0x20584f),
+                        count(12, ctx.canvas.height-50, 150, 45, 0x23354c)];
+            }
+            const p = ctx.getImageData(750, 280, 635, 387).data;
+            let mint=0, amber=0;
+            for (let i=0; i<p.length; i+=4) {
+                if (p[i]===118 && p[i+1]===229 && p[i+2]===196) ++mint;
+                if (p[i]===255 && p[i+1]===188 && p[i+2]===102) ++amber;
+            }
+            return [mint,amber];
+        }""", png)
+
     # Check rendered channel bars, heatmap, selected byte, history, code
     # path and structural bits. The left raster must stay mounted throughout.
     for stage, minimum in enumerate((300, 10000, 1000, 1000, 800, 20)):
@@ -293,6 +328,36 @@ def png_selection(page, corpus):
         outline, counts = rendered()
         assert outline > 500 and counts[stage] > minimum, (stage, outline, counts)
         assert bool(counts[1]) == (stage == 1), (stage, counts)
+        if stage == 4:
+            initial, amber = tree_colors()
+            assert initial > 500 and not amber, (initial, amber)
+            page.mouse.click(724, 722)  # Root
+            root, _ = tree_colors()
+            assert root < initial, (root, initial)
+            page.mouse.click(946, 722)  # Last bit
+            assert tree_colors()[0] == initial
+            page.mouse.click(1125, 304)  # Inspect prefix 1
+            assert tree_colors()[1] > 80
+            page.mouse.wheel(0, -180)
+            page.wait_for_timeout(200)
+            page.keyboard.press("r")
+            assert tree_colors() == [initial, 0]
+            page.mouse.click(1350, 180)  # Full view and back
+            assert rendered()[0] == 0
+            page.mouse.click(1350, 180)
+            assert rendered()[0] > 500
+            page.set_viewport_size({"width": 750, "height": 660})
+            page.wait_for_timeout(350)
+            page.mouse.click(82, 584, delay=50)  # Technical details
+            for height in (660, 710, 730):
+                page.set_viewport_size({"width": 750, "height": height})
+                path, ribbon, timeline = tree_colors()
+                assert path > 200 and ribbon > 2800 and timeline > 1200, (
+                    height, path, ribbon, timeline)
+            page.mouse.click(82, 558, delay=50)
+            page.set_viewport_size({"width": 1400, "height": 920})
+            page.wait_for_timeout(350)
+            page.mouse.click(1290, 691)  # Leave during local playback
     page.mouse.move(321, 868)
     page.mouse.down()
     page.mouse.move(1240, 868, steps=7)

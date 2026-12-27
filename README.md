@@ -132,12 +132,11 @@ without moving the pin, or press **@11** to return to the selected byte.
 A filled cell belongs to the selection, an outline to its instruction.
 Click a filter marker to select its row.
 
-**LZ77** identifies literal 12. **Huffman / block** highlights its fixed
-code `00111010`. Switch alphabets or click a branch marked **+** to
-inspect other codes without changing the selection. Drag the tree to pan,
-zoom with the wheel or **−** and **+**, then press **Reset** to refit the
-selected path. Search the code table or switch to **Construction** in
-technical details.
+**LZ77** identifies instruction 12, a literal with value 10.
+**Huffman / block** highlights its fixed code `00111010` in turquoise.
+Click **Root** and step through the eight bits in decoding order. Each
+zero takes the left branch, each one the right. **IDAT** shows the same
+bits split across two chunks.
 
 **IDAT** locates logical bits [107, 115) in two physical spans, [1683, 1688)
 and [1784, 1787). The ribbon follows transmission order, with bit 0 at the
@@ -199,6 +198,41 @@ payload byte. The original file cannot reveal discarded encoder choices.
   retains its boundaries and construction in **Huffman / block**, with
   no pixel highlight. Animation is explanatory. The byte counts and filter
   and block distributions are final totals after validation.
+
+### Explore a Huffman tree
+
+Choose **Literal / length**, **Distance** or **Code lengths**. The first
+two describe instructions, the third describes the construction of
+dynamic tables. A literal has no distance code. Stored blocks have
+direct payload bytes. **Technical details** includes extra bits, the
+searchable code table and **Construction** events.
+
+- **Fit tree** (F) shows all visible branches. Depth spacing fits
+  independently so the full 288-leaf fixed alphabet stays readable
+  below 5% horizontal zoom. Zoom with the wheel at the pointer or use
+  **−** and **+** up to 600%. Counts, symbol labels, edge bits and full
+  codes appear as space allows. Drag to pan or click and drag the
+  minimap that appears when navigating away from fit.
+- Click a node to browse its prefix in amber. **Trace** returns to the
+  selected instruction. **Focus** (S) frames the current path.
+  Double-click a branch to fold or unfold it, or a leaf to zoom in.
+- Click any bit, **Previous bit** or **Next bit** to position the
+  indicator. **Play** beside the code pauses the main timeline and
+  follows the current path at the selected speed. Press **Pause** to
+  stop partway. Browsing leaves the pinned sample unchanged.
+- Enable **Move** to drag a branch and its descendants horizontally.
+  Middle-drag always pans. Manual moves can cross branches or overlap
+  nodes. Layout edits last while browsing the same run, block and
+  alphabet in this stage. **Reset** (R) clears edits and refits the tree.
+- Drag the divider or tab to it and use the arrow keys. **Expand**
+  keeps a small image, **Full view** hides it. Use **Restore**,
+  **Exit full view** or Escape to return to the previous split.
+
+The model accepts at most 288 symbols and paths up to 15 bits. Tests
+cover sparse and single-symbol alphabets, all 575 nodes in the fixed
+tree, dynamic tables, empty and stored blocks, and unavailable codes.
+Rendered checks exercise 700 × 660 and 1300 × 820 at 1× and 1.5×
+scale on desktop, plus 1400 × 920 in Chromium and Firefox.
 
 ### Compare filters on desktop
 

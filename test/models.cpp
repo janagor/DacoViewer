@@ -1,4 +1,5 @@
 #include "controller.h"
+#include "huffmantree.h"
 #ifdef DACOVIEWER_CODEC
 #  include "vectors.h"
 #endif
@@ -13,6 +14,26 @@ using namespace dacoviewer;
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
+    auto single = HuffmanTree::build({ "", "0" });
+    if (single.nodes.size() != 2 || single.index("1") != -1 || single.nodes[1].symbol != 1
+        || single.nodes[0].x != single.nodes[1].x || !HuffmanTree::build({ }).nodes.empty()
+        || !HuffmanTree::build({ "01", "0" }).nodes.empty()
+        || !HuffmanTree::build({ QString(16, '0') }).nodes.empty())
+        return 80;
+    auto sparse = HuffmanTree::build({ "10", "", "000", "01", QString(15, '1') });
+    if (sparse.depth != 15 || sparse.nodes.front().count != 4
+        || sparse.nodes[sparse.index("000")].x != 0 || sparse.nodes[sparse.index("10")].x != 2
+        || sparse.nodes[sparse.index("0")].x != .5 || sparse.index("001") != -1)
+        return 81;
+    const auto left = sparse.index("0");
+    sparse.nodes[left].collapsed = true;
+    sparse.move(left, -8);
+    if (!sparse.nodes[sparse.index("000")].hidden || sparse.nodes[sparse.index("01")].x != -7
+        || sparse.nodes[sparse.index("10")].x != 2 || sparse.left != -7.5)
+        return 82;
+    sparse.reset();
+    if (sparse.left != 0 || sparse.nodes[sparse.index("000")].hidden)
+        return 83;
     Structure tree;
     ByteRows input;
     QAbstractItemModelTester treeTest(&tree, QAbstractItemModelTester::FailureReportingMode::Fatal);
@@ -210,6 +231,27 @@ int main(int argc, char **argv)
             || bits[2].toMap()["file"] != "223" || bits[1].toMap()["bits"] != "00111"
             || bits[2].toMap()["bits"] != "010" || controller.historyBins().size() != 11)
             return 52;
+        auto words = controller.codebook(1);
+        auto fixed = HuffmanTree::build(words);
+        auto codes = controller.codes(1, "");
+        if (words.size() != 288 || fixed.nodes.size() != 575 || fixed.nodes.front().count != 288
+            || codes.size() != 288 || words[256] != "0000000" || words[287] != "11000111"
+            || controller.codebook(2).size() != 32 || !controller.codebook(0).isEmpty())
+            return 84;
+        for (int i = 0; i < 288; ++i) {
+            auto at = fixed.index(words[i]);
+            if (at < 0 || fixed.nodes[at].symbol != i
+                || codes[i] != QString::number(i) + " · " + words[i])
+                return 85;
+            while (at > 0) {
+                const auto &node = fixed.nodes[at];
+                const auto &parent = fixed.nodes[node.parent];
+                if ((node.x > parent.x) != node.prefix.endsWith('1')
+                    || node.prefix.chopped(1) != parent.prefix)
+                    return 86;
+                at = node.parent;
+            }
+        }
         controller.rowWindow(10);
         while (controller.resolving())
             if (!details.wait(3000))

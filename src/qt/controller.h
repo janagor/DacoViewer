@@ -60,6 +60,7 @@ public:
     Q_INVOKABLE QVariantMap pngLink(QString offset, int group);
     Q_INVOKABLE QVariantList historyBins() const;
     Q_INVOKABLE QString history(int index) const;
+    Q_INVOKABLE QStringList codebook(int alphabet) const;
     Q_INVOKABLE QStringList codes(int alphabet, QString find) const;
     QAbstractItemModel *structure() { return &m_tree; }
     QAbstractItemModel *input() { return &m_input; }

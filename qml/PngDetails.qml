@@ -17,7 +17,7 @@ RowLayout {
         clip: true
         PngLabel {
             width: parent.width
-            text: [view.controller.png.comparison, view.controller.png.distribution, view.p.geometry, view.p.rgba ? "Display · scale stored channels to RGBA8 without color management · #" + view.p.rgba : "", view.p.colors, view.p.rowDescription, view.p.intervals ? "Inflated " + view.p.intervals : "", view.p.operation, view.p.copy, view.p.path, view.p.logical, view.p.parts?.map(part => part.text).join("\n")].filter(line => !!line).join("\n")
+            text: [view.controller.png.comparison, view.controller.png.distribution, view.p.geometry, view.p.rgba ? "Display · scale stored channels to RGBA8 without color management · #" + view.p.rgba : "", view.p.colors, view.p.rowDescription, view.p.intervals ? "Inflated " + view.p.intervals : "", view.p.operation, view.p.copy, view.p.path, view.p.distance ? "Length extra " + (view.p.lengthExtra || "none") + " · Distance extra " + (view.p.distanceExtra || "none") : "", view.p.logical, view.p.parts?.map(part => part.text).join("\n")].filter(line => !!line).join("\n")
         }
     }
     ColumnLayout {
@@ -27,6 +27,7 @@ RowLayout {
         RowLayout {
             TextField {
                 id: search
+                objectName: "pngCodeSearch"
                 implicitHeight: 30
                 Layout.fillWidth: true
                 placeholderText: "Find code or symbol"

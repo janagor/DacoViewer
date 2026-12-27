@@ -862,15 +862,23 @@ QString Controller::history(int index) const
             .arg(r.historyStart + unsigned(index))
             .arg(hex(std::to_integer<unsigned>(r.history[size_t(index)])));
 }
-QStringList Controller::codes(int alphabet, QString find) const
+QStringList Controller::codebook(int alphabet) const
 {
     QStringList result;
     if (alphabet < 0 || alphabet > 2)
         return result;
     auto &widths = m_reply.widths[size_t(alphabet)];
     for (unsigned i = 0; i < widths.size(); ++i)
-        if (widths[i]) {
-            auto line = QString("%1 · %2").arg(i).arg(code(widths, i));
+        result.append(code(widths, i));
+    return result;
+}
+QStringList Controller::codes(int alphabet, QString find) const
+{
+    QStringList result;
+    const auto words = codebook(alphabet);
+    for (int i = 0; i < words.size(); ++i)
+        if (!words[i].isEmpty()) {
+            auto line = QString("%1 · %2").arg(i).arg(words[i]);
             if (line.contains(find))
                 result << line;
         }

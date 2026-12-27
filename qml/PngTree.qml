@@ -10,211 +10,286 @@ ColumnLayout {
     required property Session controller
     required property bool playing
     required property int interval
+    required property int workspace
+    signal resizeWorkspace(int mode)
     signal browsing
+    spacing: 3
     readonly property var p: controller.point
     readonly property bool stored: p.blockType === "Stored"
-    readonly property string blockKey: controller.png.run + "/" + p.block
-    readonly property string instruction: blockKey + "/" + p.token
-    property var options: []
-    onBlockKeyChanged: options = p.alphabets || []
-    readonly property int alphabet: options[selector.currentIndex]?.number ?? 1
-    readonly property var codes: p.block && !stored ? controller.codes(alphabet, "") : []
+    readonly property int alphabet: [1, 2, 0][selector.currentIndex] ?? 1
+    readonly property string treeKey: controller.png.run + "/" + p.block + "/" + alphabet
+    readonly property string instruction: treeKey + "/" + p.token + "/" + selected
     readonly property string selected: alphabet === 1 ? p.literalCode || "" : alphabet === 2 ? p.distanceCode || "" : ""
-    property string prefix: ""
-    property bool inspecting: false
-    property int progress: 0
-    property real zoom: 1
+    readonly property bool inspecting: prefix !== "-"
     readonly property string path: inspecting ? prefix : selected
-    readonly property var nodes: {
-        // A spine down the focused path plus the two children at each
-        // fork. Even a 15-bit tree requires at most 31 visible nodes.
-        const result = [];
-        const words = codes.map(row => row.split(" · "));
-        for (let depth = 0; depth <= path.length; ++depth) {
-            const parent = path.slice(0, depth);
-            for (const edge of ["0", "1"]) {
-                const child = parent + edge;
-                const matches = words.filter(w => w[1].startsWith(child));
-                if (!matches.length)
-                    continue;
-                const leaf = matches[0][1] === child;
-                result.push({
-                    code: child,
-                    depth: depth,
-                    edge: edge,
-                    offset: path.startsWith(child) ? 0 : edge === "0" ? -1 : 1,
-                    leaf: leaf,
-                    label: leaf ? matches[0][0] : "+" + matches.length
-                });
-            }
-        }
-        return result;
-    }
-    function reset() {
-        inspecting = false;
-        prefix = "";
-        zoom = 1;
-        graph.contentX = 0;
-        graph.contentY = 0;
-        traverse();
-    }
-    function traverse() {
+    readonly property color accent: inspecting ? "#ffbc66" : "#76e5c4"
+    property string prefix: "-"
+    property int progress: 0
+    property string loaded: ""
+    property bool available: false
+    property bool ready: false
+
+    function trace() {
+        walk.stop();
+        prefix = "-";
         progress = playing ? 0 : selected.length;
         if (playing && selected)
-            walk.restart();
+            walk.start();
+    }
+    function sync() {
+        if (!ready)
+            return;
+        // A run identifies the source generation too. Refreshing raster tiles
+        // changes the point map without changing this identity.
+        if (treeKey !== loaded) {
+            graph.load(p.block && !stored ? controller.codebook(alphabet) : [], alphabet);
+            available = !!graph.describe("");
+            loaded = treeKey;
+            moveMode.checked = false;
+        }
+        trace();
+    }
+    onInstructionChanged: sync()
+    onPlayingChanged: {
+        if (playing)
+            trace();
         else
             walk.stop();
     }
-    onInstructionChanged: reset()
-    onSelectedChanged: reset()
-    onAlphabetChanged: reset()
-    onPlayingChanged: traverse()
-    Component.onCompleted: reset()
+    Component.onCompleted: {
+        ready = true;
+        sync();
+    }
+    function stepTo(n: int) {
+        progress = Math.max(0, Math.min(n, path.length));
+        graph.reveal(path.slice(0, progress));
+    }
+    function step(n: int) {
+        browsing();
+        walk.stop();
+        stepTo(n);
+    }
+    function reset() {
+        browsing();
+        moveMode.checked = false;
+        graph.reset();
+        trace();
+    }
+    function shortcut(key: int): bool {
+        if (!available || selector.popup.visible)
+            return false;
+        if (key === Qt.Key_F)
+            graph.fit();
+        else if (key === Qt.Key_S)
+            graph.focusPath(path);
+        else if (key === Qt.Key_R)
+            reset();
+        else
+            return false;
+        return true;
+    }
     Timer {
         id: walk
         objectName: "pngTraversal"
-        interval: Math.max(12, Math.floor(view.interval / (view.selected.length + 1)))
+        interval: view.playing ? Math.max(10, Math.floor(view.interval / (view.path.length + 1))) : view.interval
         repeat: true
         onTriggered: {
-            if (++view.progress >= view.selected.length)
+            view.stepTo(view.progress + 1);
+            if (view.progress >= view.path.length)
                 stop();
         }
     }
-    readonly property bool shortView: height < 215 && width > 580
-    GridLayout {
+    RowLayout {
         Layout.fillWidth: true
-        columns: view.shortView ? 2 : 1
         PngStrip {
             controller: view.controller
         }
-        RowLayout {
-            Layout.fillWidth: !view.shortView
-            visible: !view.stored
-            ComboBox {
-                id: selector
-                objectName: "pngAlphabet"
-                implicitHeight: 30
-                implicitWidth: 170
-                model: view.options
-                textRole: "label"
-                onActivated: view.browsing()
-            }
-            PngButton {
-                text: "−"
-                onClicked: view.zoom = Math.max(1, view.zoom / 1.4)
-            }
-            PngButton {
-                text: "+"
-                onClicked: view.zoom = Math.min(4, view.zoom * 1.4)
-            }
-            PngButton {
-                text: "Reset"
-                onClicked: view.reset()
-            }
-            PngLabel {
-                Layout.fillWidth: true
-                visible: !view.shortView
-                text: view.inspecting ? "Browsing " + (view.prefix || "root") : view.selected || "Browse codes"
-            }
+        PngButton {
+            objectName: "pngExpand"
+            text: view.workspace === 1 ? "Restore" : "Expand"
+            highlighted: view.workspace === 1
+            onClicked: view.resizeWorkspace(view.workspace === 1 ? 0 : 1)
+        }
+        PngButton {
+            objectName: "pngFull"
+            text: view.workspace === 2 ? "Exit full view" : "Full view"
+            highlighted: view.workspace === 2
+            onClicked: view.resizeWorkspace(view.workspace === 2 ? 0 : 2)
+        }
+    }
+    RowLayout {
+        visible: !view.stored && !!view.p.block
+        Layout.fillWidth: true
+        spacing: 4
+        ComboBox {
+            id: selector
+            objectName: "pngAlphabet"
+            implicitHeight: 30
+            implicitWidth: 165
+            font.pixelSize: 13
+            model: ["Literal / length", "Distance", "Code lengths"]
+            onActivated: view.browsing()
+        }
+        PngButton {
+            enabled: view.available
+            text: "−"
+            onClicked: graph.zoomBy(1 / 1.6)
+        }
+        PngLabel {
+            Layout.preferredWidth: 48
+            horizontalAlignment: Text.AlignHCenter
+            text: view.available ? (graph.zoom * 100).toFixed(graph.zoom < .1 ? 1 : 0) + "%" : "—"
+        }
+        PngButton {
+            objectName: "pngZoomIn"
+            enabled: view.available && graph.zoom < 6
+            text: "+"
+            onClicked: graph.zoomBy(1.6)
+        }
+        PngButton {
+            objectName: "pngFitTree"
+            enabled: view.available
+            text: "Fit tree"
+            onClicked: graph.fit()
+        }
+        PngButton {
+            enabled: view.available && (view.inspecting || !!view.selected)
+            text: "Focus"
+            onClicked: graph.focusPath(view.path)
+        }
+        PngButton {
+            enabled: view.available
+            text: "Reset"
+            onClicked: view.reset()
+        }
+        PngButton {
+            id: moveMode
+            objectName: "pngMove"
+            enabled: view.available
+            text: "Move"
+            checkable: true
+            onClicked: view.browsing()
+        }
+        Item {
+            Layout.fillWidth: true
         }
     }
     PngLabel {
-        visible: view.stored
+        visible: !view.available
         Layout.fillWidth: true
         Layout.fillHeight: true
         padding: 14
-        font.pixelSize: 16
+        font.pixelSize: 15
         verticalAlignment: Text.AlignVCenter
-        text: "Stored block   " + view.p.blockRange + "\nPayload bits   " + view.p.payload + (view.p.blockOnly ? "\nEmpty block" : "\n" + view.p.copy)
+        text: view.stored ? "Stored block   " + view.p.blockRange + "\nPayload bits   " + view.p.payload + (view.p.blockOnly ? "\nEmpty block" : "\n" + view.p.copy) : !view.p.block ? "Block trace unavailable" : selector.currentText + " alphabet unavailable in this block"
     }
-    Flickable {
+    HuffmanGraph {
         id: graph
         objectName: "pngGraph"
-        visible: !view.stored
         Layout.fillWidth: true
         Layout.fillHeight: true
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
-        readonly property real dx: Math.max(31, (width - 48) / Math.max(1, view.path.length + (view.inspecting || !view.path ? 1 : 0))) * view.zoom
-        readonly property real dy: Math.min(112, Math.max(25, (height - 28) / 2)) * view.zoom
-        contentWidth: Math.max(width, 48 + dx * (view.path.length + (view.inspecting || !view.path ? 1 : 0)))
-        contentHeight: Math.max(height, 28 + dy * 2)
-        ScrollBar.horizontal: ScrollBar {}
-        ScrollBar.vertical: ScrollBar {}
-        WheelHandler {
-            onWheel: event => view.zoom = Math.max(1, Math.min(4, view.zoom * (event.angleDelta.y > 0 ? 1.25 : .8)))
-        }
-        Rectangle {
-            x: 12
-            y: graph.contentHeight / 2 - 7
-            width: 14
-            height: 14
-            radius: 7
-            color: "#76e5c4"
-            TapHandler {
-                onTapped: {
-                    view.browsing();
-                    view.inspecting = true;
-                    view.prefix = "";
-                }
-            }
-        }
-        Repeater {
-            model: view.nodes
-            delegate: Item {
-                id: branch
-                required property var modelData
-                readonly property bool lit: view.selected.startsWith(modelData.code) && view.progress >= modelData.code.length
-                readonly property real delta: modelData.offset * graph.dy
-                x: 19 + graph.dx * modelData.depth
-                y: graph.contentHeight / 2
-                Rectangle {
-                    width: Math.hypot(graph.dx, branch.delta)
-                    height: branch.lit ? 3 : 1
-                    color: branch.lit ? "#76e5c4" : "#59748c"
-                    transformOrigin: Item.Left
-                    rotation: Math.atan2(branch.delta, graph.dx) * 180 / Math.PI
-                }
-                PngLabel {
-                    x: graph.dx / 2 - width / 2
-                    y: branch.delta / 2 - (branch.delta > 0 ? 0 : height)
-                    text: branch.modelData.edge
-                    color: branch.lit ? "#76e5c4" : "white"
-                    style: Text.Outline
-                    styleColor: "#162233"
-                }
-                Rectangle {
-                    objectName: "pngNode" + branch.modelData.code
-                    readonly property bool small: !branch.modelData.leaf && !branch.modelData.offset
-                    width: small ? 13 : Math.min(graph.dx - 2, 48)
-                    height: small ? 13 : 24
-                    radius: small ? 7 : 5
-                    x: graph.dx - width / 2
-                    y: branch.delta - height / 2
-                    color: branch.lit ? "#76e5c4" : "#263e59"
-                    border.color: branch.modelData.code === view.prefix ? "#ffbc66" : "#7293ae"
-                    PngLabel {
-                        anchors.centerIn: parent
-                        color: branch.lit ? "#101823" : "white"
-                        font.bold: true
-                        font.pixelSize: graph.dx < 40 ? 10 : 12
-                        text: parent.small ? "" : branch.modelData.label
-                    }
-                    TapHandler {
-                        onTapped: {
-                            view.browsing();
-                            view.prefix = branch.modelData.code;
-                            view.inspecting = true;
-                        }
-                    }
-                }
-            }
+        visible: view.available
+        moving: moveMode.checked
+        selected: view.selected
+        inspected: view.prefix
+        progress: view.progress
+        onInspect: code => {
+            view.browsing();
+            walk.stop();
+            view.prefix = code;
+            view.progress = code.length;
         }
     }
-    PngLabel {
+    RowLayout {
+        visible: view.available
         Layout.fillWidth: true
-        Layout.leftMargin: 8
-        visible: !view.stored && (view.inspecting || !!view.p.distance || !view.shortView)
-        text: view.inspecting ? "Browsing · " + (view.codes.find(c => c.endsWith(" · " + view.prefix)) || "prefix " + view.prefix) + "   ·   selection unchanged" : view.p.distance ? "Length extra " + (view.p.lengthExtra || "none") + "   ·   Distance extra " + (view.p.distanceExtra || "none") : "+ expands a branch · drag to pan"
+        spacing: 4
+        PngLabel {
+            Layout.fillWidth: true
+            maximumLineCount: 2
+            elide: Text.ElideRight
+            color: view.accent
+            font.bold: true
+            text: {
+                if (!view.path && !view.inspecting)
+                    return (view.p.blockOnly ? "Empty block" : "No instruction here") + " · click a node to browse";
+                const label = view.loaded === view.treeKey ? graph.describe(view.path) : "";
+                return (view.inspecting ? "Browse · " : "") + label + "   " + (view.path || "Root") + "   ·   " + view.path.length + (view.path.length === 1 ? " bit" : " bits");
+            }
+        }
+        PngButton {
+            visible: view.inspecting && !!view.selected
+            text: "Trace"
+            onClicked: view.trace()
+        }
+        PngButton {
+            objectName: "pngPreviousBit"
+            enabled: view.progress > 0
+            text: view.width < 600 ? "Prev" : "Previous bit"
+            onClicked: view.step(view.progress - 1)
+        }
+        PngButton {
+            objectName: "pngBitPlay"
+            enabled: !!view.path
+            text: walk.running ? "Pause" : "Play"
+            onClicked: {
+                const pause = walk.running;
+                view.browsing();
+                if (pause)
+                    walk.stop();
+                else {
+                    if (view.progress === view.path.length)
+                        view.stepTo(0);
+                    walk.start();
+                }
+            }
+        }
+        PngButton {
+            objectName: "pngNextBit"
+            enabled: view.progress < view.path.length
+            text: view.width < 600 ? "Next" : "Next bit"
+            onClicked: view.step(view.progress + 1)
+        }
+    }
+    RowLayout {
+        visible: view.available
+        Layout.fillWidth: true
+        spacing: 3
+        PngButton {
+            objectName: "pngBitRoot"
+            implicitWidth: 46
+            implicitHeight: 26
+            text: "Root"
+            highlighted: !view.progress
+            onClicked: view.step(0)
+        }
+        Repeater {
+            model: view.path.length
+            delegate: PngButton {
+                id: digit
+                required property int index
+                objectName: "pngCodeBit" + index
+                implicitWidth: 23
+                implicitHeight: 26
+                leftPadding: 2
+                rightPadding: 2
+                text: view.path[index]
+                highlighted: index < view.progress
+                background: Rectangle {
+                    radius: 4
+                    color: digit.highlighted ? view.inspecting ? "#61472d" : "#20584f" : "#23354c"
+                    border.color: digit.activeFocus ? "white" : digit.index + 1 === view.progress ? view.accent : "#304764"
+                }
+                onClicked: view.step(index + 1)
+            }
+        }
+        PngLabel {
+            Layout.fillWidth: true
+            Layout.leftMargin: 5
+            maximumLineCount: 1
+            elide: Text.ElideRight
+            font.pixelSize: 12
+            text: moveMode.checked ? "Drag a branch horizontally" : view.p.distance ? "Length extra " + (view.p.lengthExtra || "none") + " · Distance extra " + (view.p.distanceExtra || "none") : view.inspecting ? "Browsing · selection unchanged" : "Double-click a branch to fold or a leaf to zoom"
+        }
     }
 }

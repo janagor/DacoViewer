@@ -10,7 +10,27 @@ FocusScope {
     required property Session controller
     signal openFile(string offset, int groupIndex)
     readonly property bool sample: !!p.pinned && !p.markerOnly && !p.blockOnly && !p.error
-    readonly property int planeHeight: Math.max(1, Math.floor((panes.height - (narrow ? 8 : 0)) / (narrow ? 2 : 1)) - 38)
+    readonly property bool explorer: stage === 4 && !!p.pinned && !p.error
+    property int workspace: 0
+    property real split: narrow ? 0.32 : 0.5
+    readonly property bool full: explorer && workspace === 2
+    readonly property bool compact: explorer && workspace === 1
+    // Leave room for the four tree control rows and a usable graph. In
+    // stacked mode the image and divider must fit above them as well.
+    readonly property int treeHeight: 210
+    readonly property int minPanes: explorer ? treeHeight + (narrow && !full ? 94 : 0) : 120
+    readonly property real spareHeight: height - minPanes - toolbar.implicitHeight - stageBar.implicitHeight - detailsBar.implicitHeight - playbackBar.implicitHeight - 5 * column.spacing
+    readonly property bool showSummary: !explorer || (!full && spareHeight >= detailsPane.Layout.preferredHeight + summaryPane.Layout.preferredHeight + footer.implicitHeight + 2 * column.spacing)
+    readonly property int axis: narrow ? panes.height : panes.width
+    readonly property int extent: {
+        const normal = Math.floor((axis - (narrow ? 8 : 10)) / 2);
+        if (!explorer)
+            return normal;
+        if (compact)
+            return narrow ? Math.min(78, normal) : 222;
+        return Math.max(narrow ? 84 : 230, Math.min(axis - (narrow ? treeHeight + 10 : 538), Math.floor((axis - 10) * split)));
+    }
+    readonly property int planeHeight: Math.max(1, (narrow ? extent : panes.height) - 38)
     property int alphabet: 1
     readonly property var stages: ["Pixel", "Filter", "Row bytes", "LZ77", "Huffman / block", "IDAT"]
     readonly property var info: controller.png
@@ -30,7 +50,7 @@ FocusScope {
     property bool advancing: false
     readonly property var cursor: controller.sampleCursor
     property int frame: candidate ? 0 : 5
-    readonly property int planeWidth: Math.floor((panes.width - (narrow ? 0 : 10)) / (narrow ? 1 : 2))
+    readonly property int planeWidth: narrow ? panes.width : extent
     readonly property real fit: Math.min(planeWidth / info.width, (inspector.planeHeight) / info.height)
     readonly property real zoom: Math.max(0.000001, scaleFactor || fit)
     readonly property real ox: origin(planeWidth, info.width, cx)
@@ -47,6 +67,8 @@ FocusScope {
             return;
         controller.viewport(Math.max(0, Math.floor(-ox / zoom)), Math.max(0, Math.floor(-oy / zoom)), Math.ceil(planeWidth / zoom / step) + 1, Math.ceil((inspector.planeHeight) / zoom / step) + 1, step);
     }
+    onExplorerChanged: if (!explorer)
+        workspace = 0
     onStageChanged: {
         if (stage !== 2)
             controller.rowWindow(-1);
@@ -109,6 +131,11 @@ FocusScope {
             center(b.x, b.y);
         }
     }
+    Keys.onPressed: event => {
+        // Only handle keys that reached this inspector after focused controls.
+        if (explorer && !event.modifiers && stageLoader.item instanceof PngTree)
+            event.accepted = (stageLoader.item as PngTree).shortcut(event.key);
+    }
     Keys.onLeftPressed: move(-1, 0)
     Keys.onRightPressed: move(1, 0)
     Keys.onUpPressed: move(0, -1)
@@ -117,7 +144,9 @@ FocusScope {
         sequence: "Escape"
         enabled: inspector.visible
         onActivated: {
-            if (details.checked)
+            if (inspector.workspace)
+                inspector.workspace = 0;
+            else if (details.checked)
                 details.checked = false;
             else if (inspector.controller.hoverText)
                 inspector.controller.hover(-1, -1);
@@ -242,9 +271,11 @@ FocusScope {
         }
     }
     ColumnLayout {
+        id: column
         anchors.fill: parent
         spacing: 4
         RowLayout {
+            id: toolbar
             Layout.fillWidth: true
             spacing: 4
             Action {
@@ -313,6 +344,7 @@ FocusScope {
             }
         }
         GridLayout {
+            id: stageBar
             Layout.fillWidth: true
             columns: inspector.narrow ? 3 : 6
             columnSpacing: 4
@@ -348,12 +380,14 @@ FocusScope {
             id: panes
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.minimumHeight: 120
+            Layout.minimumHeight: inspector.minPanes
             Layout.preferredHeight: 400
             Plane {
+                visible: !inspector.full
                 heat: false
             }
             RowLayout {
+                visible: !inspector.full
                 y: inspector.planeHeight + 3
                 width: inspector.planeWidth
                 height: 32
@@ -363,6 +397,7 @@ FocusScope {
                     font.bold: true
                 }
                 Image {
+                    visible: inspector.planeWidth >= 320
                     Layout.preferredWidth: 56
                     Layout.preferredHeight: 32
                     source: inspector.controller.thumbnail
@@ -405,14 +440,47 @@ FocusScope {
                     onActivated: index => inspector.select(inspector.cursor.x, inspector.cursor.y, inspector.cursor.channel, index, inspector.cursor.gw, inspector.cursor.gh)
                 }
             }
+            MouseArea {
+                id: divider
+                objectName: "pngDivider"
+                visible: inspector.explorer && !inspector.workspace
+                x: inspector.narrow ? 0 : inspector.extent
+                y: inspector.narrow ? inspector.extent : 0
+                width: inspector.narrow ? panes.width : 10
+                height: inspector.narrow ? 10 : panes.height
+                cursorShape: inspector.narrow ? Qt.SplitVCursor : Qt.SplitHCursor
+                hoverEnabled: true
+                activeFocusOnTab: true
+                onPositionChanged: event => {
+                    if (pressed) {
+                        const at = mapToItem(panes, event.x, event.y);
+                        inspector.split = Math.max(0, Math.min(1, ((inspector.narrow ? at.y : at.x) - 5) / (inspector.axis - 10)));
+                    }
+                }
+                Keys.onPressed: event => {
+                    const direction = event.key === (inspector.narrow ? Qt.Key_Up : Qt.Key_Left) ? -1 : event.key === (inspector.narrow ? Qt.Key_Down : Qt.Key_Right) ? 1 : 0;
+                    if (direction) {
+                        inspector.split = (inspector.extent + 20 * direction) / (inspector.axis - 10);
+                        event.accepted = true;
+                    }
+                }
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: inspector.narrow ? 64 : 4
+                    height: inspector.narrow ? 4 : 64
+                    radius: 2
+                    color: divider.containsMouse || divider.activeFocus ? inspector.accent : "#57718c"
+                }
+            }
             Rectangle {
-                x: inspector.narrow ? 0 : inspector.planeWidth + 10
-                y: inspector.narrow ? inspector.planeHeight + 46 : 0
-                width: inspector.planeWidth
-                height: inspector.planeHeight + 38
+                x: inspector.full || inspector.narrow ? 0 : inspector.planeWidth + 10
+                y: inspector.full || !inspector.narrow ? 0 : inspector.extent + (inspector.explorer ? 10 : 8)
+                width: inspector.explorer ? panes.width - x : inspector.planeWidth
+                height: inspector.explorer ? panes.height - y : inspector.planeHeight + 38
                 color: "#162233"
                 clip: true
                 Loader {
+                    id: stageLoader
                     objectName: "pngStageLoader"
                     anchors.fill: parent
                     active: inspector.visible
@@ -427,6 +495,8 @@ FocusScope {
             }
         }
         Item {
+            id: summaryPane
+            visible: inspector.showSummary
             Layout.preferredHeight: 66
             Layout.fillWidth: true
             Loader {
@@ -457,6 +527,7 @@ FocusScope {
             }
         }
         RowLayout {
+            id: detailsBar
             Layout.fillWidth: true
             Action {
                 id: details
@@ -479,8 +550,9 @@ FocusScope {
             }
         }
         Loader {
+            id: detailsPane
             Layout.fillWidth: true
-            Layout.preferredHeight: active ? Math.min(196, inspector.height * (inspector.narrow ? 0.16 : 0.26)) : 0
+            Layout.preferredHeight: active ? Math.min(196, inspector.height * (inspector.narrow ? 0.16 : 0.26), inspector.explorer ? Math.max(48, inspector.spareHeight) : 196) : 0
             active: details.checked
             sourceComponent: PngDetails {
                 controller: inspector.controller
@@ -489,6 +561,7 @@ FocusScope {
             }
         }
         RowLayout {
+            id: playbackBar
             Action {
                 text: "Back"
                 enabled: inspector.frame > 0
@@ -556,7 +629,9 @@ FocusScope {
             }
         }
         Caption {
+            id: footer
             Layout.fillWidth: true
+            visible: inspector.showSummary
             text: (unit.currentIndex === 0 ? inspector.candidate ? "Pixel → IDAT" : "IDAT → Pixel" : unit.currentText + " → next") + "     " + (inspector.info.stats || "")
             font.pixelSize: inspector.narrow ? 12 : 13
         }
@@ -652,6 +727,8 @@ FocusScope {
     Component {
         id: codeStage
         PngTree {
+            workspace: inspector.workspace
+            onResizeWorkspace: mode => inspector.workspace = mode
             controller: inspector.controller
             interval: play.interval
             playing: play.running
