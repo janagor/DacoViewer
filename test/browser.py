@@ -464,6 +464,11 @@ def run(engine, url):
             report, actual, status, count, verified = result()
             if payload != data:
                 assert status != 0, name
+                if fmt == 20:
+                    header = bytes(report["parts"][0][1])
+                    size, = struct.unpack_from("<I", header, 148)
+                    description = header[152:152 + size]
+                    assert b"Hz" not in description and b"PCM" not in description
                 continue
             assert (actual, status, count) == (fmt, 0, len(expected)), (name, actual, status, count)
             assert b"".join(bytes(buf) for k, buf in report["parts"] if k == 3) == expected, name

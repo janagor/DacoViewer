@@ -1043,3 +1043,25 @@ TEST_CASE("TIFF indexes oversized pages and applies raster and scratch limits on
         }
     }
 }
+TEST_CASE("FLAC layout requires a successfully inspected STREAMINFO")
+{
+    auto check = [](Bytes wire, Status expected) {
+        auto a = inspectBytes(std::move(wire));
+        CAPTURE(a.description, a.diagnostic);
+        CHECK(a.format == Format::Flac);
+        CHECK(a.status == expected);
+        CHECK(a.description.find("Hz") == std::string::npos);
+        CHECK(a.description.find("channels") == std::string::npos);
+        CHECK(a.description.find("PCM") == std::string::npos);
+        CHECK(a.delivered == 0);
+        CHECK(a.verified == 0);
+        CHECK(a.thumbnail.empty());
+    };
+    auto sample = vectorBytes("sample.flac");
+    check(Bytes(sample.begin(), sample.begin() + 4), Status::Truncated);
+    check(Bytes(sample.begin(), sample.begin() + 41), Status::Truncated);
+    sample[8] = sample[9] = Byte{ }; // Invalid minimum block size.
+    check(sample, Status::Invalid);
+    auto valid = inspectBytes(vectorBytes("sample.flac"));
+    CHECK(valid.description.find("8000 Hz · 1 channels · 16 bit signed PCM") != std::string::npos);
+}

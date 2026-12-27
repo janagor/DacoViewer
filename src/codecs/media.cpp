@@ -91,6 +91,10 @@ void inspectFlac(Source &source, Analysis &a, const Limits &l, StopToken stop)
     Inspection s{ a, l, stop };
     if (!s.load(source))
         return;
+    // The decoder exposes a default PCM format before STREAMINFO is valid.
+    // Use only the inspected layout, even on a later frame failure.
+    auto header = flac::inspect(s.bytes);
+    auto info = header.value_if();
     s.field("Native FLAC", 0, 4);
     size_t i = 4;
     Offset digestNode = 0;
@@ -105,7 +109,7 @@ void inspectFlac(Source &source, Analysis &a, const Limits &l, StopToken stop)
         if (!(type & 127) && count == 34) {
             s.field("Minimum block", i + 4, 2, s.number(i + 4, 2, true), id);
             s.field("Maximum block", i + 6, 2, s.number(i + 6, 2, true), id);
-            if (i == 4) {
+            if (i == 4 && info) {
                 bool present = s.number(i + 22, 8) || s.number(i + 30, 8);
                 digest = present ? "pending" : "absent";
                 digestNode = s.field("PCM MD5", i + 22, 16, 0, id, Kind::Integrity);
@@ -124,11 +128,10 @@ void inspectFlac(Source &source, Analysis &a, const Limits &l, StopToken stop)
     drive(source, a, l, stop, *decoder, [&](auto input, bool final, auto page, unsigned work) {
         auto next = decoder->step(input, final, page, work);
         auto p = decoder->progress();
-        if (p.written_)
-            wave.consume(page.first(p.written_), decoder->info().format_);
+        if (p.written_ && info)
+            wave.consume(page.first(p.written_), info->format_);
         return next;
     });
-    auto layout = decoder->info().format_;
     if (decoder->md5_verified())
         digest = "passed";
     if (a.status == Status::Integrity) {
@@ -144,9 +147,11 @@ void inspectFlac(Source &source, Analysis &a, const Limits &l, StopToken stop)
     }
     if (digestNode)
         a.nodes[size_t(digestNode - 1)].text = "Stream MD5 " + digest;
-    if (layout.channels_ && layout.sample_rate_)
+    if (info) {
+        auto layout = info->format_;
         a.description = to_string(layout.sample_rate_) + " Hz · " + to_string(layout.channels_)
                 + " channels · " + to_string(layout.bits_per_sample_) + " bit signed PCM · ";
+    }
     a.description += "CRC-checked frames " + to_string(a.validatedFrames) + " · MD5 " + digest;
     if (a.status != Status::Complete)
         return;
@@ -157,7 +162,8 @@ void inspectFlac(Source &source, Analysis &a, const Limits &l, StopToken stop)
             a.nodes.back().output = { 0, a.delivered };
         }
     }
-    wave.render(s, layout);
+    if (info)
+        wave.render(s, info->format_);
 }
 void inspectSeven(Source &source, Analysis &a, const Limits &l, StopToken stop)
 {
