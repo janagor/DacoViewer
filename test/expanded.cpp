@@ -1065,3 +1065,49 @@ TEST_CASE("FLAC layout requires a successfully inspected STREAMINFO")
     auto valid = inspectBytes(vectorBytes("sample.flac"));
     CHECK(valid.description.find("8000 Hz · 1 channels · 16 bit signed PCM") != std::string::npos);
 }
+TEST_CASE("ZIP child failures preserve the parent index and selected payload")
+{
+    struct Interrupt final : Source
+    {
+        Memory data{ vectorBytes("wide.zip") };
+        std::stop_source cancel;
+        Status fault = Status::Io;
+        bool interrupted = false;
+        Offset size() const override { return data.size(); }
+        Read read(Offset at, std::span<Byte> target) override
+        {
+            // The parent's page cache reads the complete file at offset 0.
+            // Only the child reads the exact DEFLATE slice at offset 73.
+            if (at == 73 && target.size() == 6 && !interrupted) {
+                interrupted = true;
+                if (fault == Status::Cancelled)
+                    cancel.request_stop();
+                else
+                    return { fault == Status::Pending ? ReadStatus::Pending : ReadStatus::Error };
+            }
+            return data.read(at, target);
+        }
+    };
+    for (auto status : { Status::Pending, Status::Io, Status::Cancelled }) {
+        Interrupt input;
+        input.fault = status;
+        Limits l;
+        l.unit = 2;
+        auto a = analyze(input, Format::Zip, l, input.cancel.get_token());
+        CAPTURE(status, a.diagnostic, a.description);
+        REQUIRE(input.interrupted);
+        CHECK(a.status == status);
+        CHECK(!a.diagnostic.empty());
+        CHECK(a.description.find("budget") == std::string::npos);
+        CHECK(a.unit == 2);
+        CHECK(a.delivered == 4);
+        CHECK(a.verified == 4);
+        CHECK(a.preview == Bytes{ Byte{ 'A' }, Byte{ 'B' }, Byte{ 'C' }, Byte{ 'D' } });
+        CHECK(std::ranges::count(a.nodes, Kind::Unit, &Node::kind) == 2);
+        CHECK(fieldAt(a, "Payload", 73, 6).output == Range{ 0, 4 });
+        CHECK(std::ranges::none_of(a.nodes, [](auto &n) { return n.kind == Kind::Packet; }));
+        auto retried = analyze(input, Format::Zip, l);
+        REQUIRE(retried.status == Status::Complete);
+        CHECK(std::ranges::any_of(retried.nodes, [](auto &n) { return n.kind == Kind::Packet; }));
+    }
+}

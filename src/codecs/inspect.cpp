@@ -141,8 +141,12 @@ std::string escaped(Wire bytes)
 void Inspection::nested(Format format, const std::vector<Range> &segments, Offset parent,
                         bool sameOutput)
 {
-    if (!parent || segments.empty() || !a.remainingRecords(limits) || limits.output <= a.delivered)
+    if (!parent || segments.empty() || !a.remainingRecords(limits))
         return;
+    if (limits.output <= a.delivered) {
+        a.description += " · Child trace unavailable within budget";
+        return;
+    }
     Limits budget = limits;
     budget.records = a.remainingRecords(limits) / 2;
     budget.preview = 0;
@@ -183,8 +187,14 @@ void Inspection::nested(Format format, const std::vector<Range> &segments, Offse
     }
     if (!active())
         return;
-    if (decoded.status != Status::Complete) {
+    if (decoded.status == Status::Limit) {
         a.description += " · Child trace unavailable within budget";
+        return;
+    }
+    if (decoded.status != Status::Complete) {
+        // Keep the validated parent index and output. A failed child read
+        // must still suspend or fail the inspection so the caller can retry.
+        a.fail(decoded.status, "Child trace · " + decoded.diagnostic);
         return;
     }
     a.omit(decoded.firstOmitted, decoded.omitted);
