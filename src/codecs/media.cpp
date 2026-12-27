@@ -70,7 +70,8 @@ struct Wave
                             + to_string(range[c].high));
             auto y = [height, layout, c](int v) {
                 auto peak = int64_t{ 1 } << (layout.bits_per_sample_ - 1);
-                return c * height + unsigned((peak - 1 - v) * (height - 2) / (2 * peak - 1));
+                auto sample = std::clamp<int64_t>(v, -peak, peak - 1);
+                return c * height + unsigned((peak - 1 - sample) * (height - 2) / (2 * peak - 1));
             };
             for (unsigned x = 0; x < columns; ++x) {
                 auto &bin = bins[c][size_t(x * frames / columns / scale)];
@@ -124,8 +125,11 @@ void inspectFlac(Source &source, Analysis &a, const Limits &l, StopToken stop)
     Bytes scratch(decoder->workspace_size(caps));
     if (!s.check(decoder->reset(caps, scratch)))
         return;
+    // Header, sample widths and frame bytes must refer to the same file
+    // contents even if the original source changes between reads.
+    Memory snapshot(std::move(s.bytes));
     Wave wave;
-    drive(source, a, l, stop, *decoder, [&](auto input, bool final, auto page, unsigned work) {
+    drive(snapshot, a, l, stop, *decoder, [&](auto input, bool final, auto page, unsigned work) {
         auto next = decoder->step(input, final, page, work);
         auto p = decoder->progress();
         if (p.written_ && info)
@@ -155,8 +159,9 @@ void inspectFlac(Source &source, Analysis &a, const Limits &l, StopToken stop)
     a.description += "CRC-checked frames " + to_string(a.validatedFrames) + " · MD5 " + digest;
     if (a.status != Status::Complete)
         return;
-    if (i < s.bytes.size()) {
-        auto id = s.field("Audio frames", i, s.bytes.size() - i, a.validatedFrames, 0, Kind::Scope);
+    if (i < snapshot.size()) {
+        auto id =
+                s.field("Audio frames", i, snapshot.size() - i, a.validatedFrames, 0, Kind::Scope);
         if (id) {
             a.nodes.back().mapping = Mapping::Enclosing;
             a.nodes.back().output = { 0, a.delivered };

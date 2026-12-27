@@ -1136,3 +1136,34 @@ TEST_CASE("PNG filtered bytes use the remaining work budget beyond the raster ca
     CHECK(limited.description.find("budget") != std::string::npos);
     CHECK(limited.stats.packet == 0);
 }
+TEST_CASE("FLAC frame decoding uses the same snapshot as STREAMINFO inspection")
+{
+    struct Changing final : Source
+    {
+        Memory original{ vectorBytes("sample.flac") };
+        unsigned reads = 0;
+        Offset size() const override { return original.size(); }
+        Read read(Offset at, std::span<Byte> target) override
+        {
+            auto result = original.read(at, target);
+            // After the probe, present a 12-bit STREAMINFO once. Every
+            // subsequent read returns the original 16-bit layout.
+            if (++reads == 2 && at == 0 && result.count > 21)
+                target[21] = Byte{ 0xb0 };
+            return result;
+        }
+    } input;
+    auto wire = vectorBytes("sample.flac");
+    wire[21] = Byte{ 0xb0 };
+    auto expected = inspectBytes(wire);
+    auto actual = analyze(input);
+    CAPTURE(actual.description, actual.diagnostic, input.reads);
+    CHECK(actual.description.find("12 bit signed PCM") != std::string::npos);
+    CHECK(actual.status == expected.status);
+    CHECK(actual.diagnostic == expected.diagnostic);
+    CHECK(actual.delivered == expected.delivered);
+    CHECK(actual.preview == expected.preview);
+    CHECK(actual.verified == expected.verified);
+    CHECK(actual.thumbnail == expected.thumbnail);
+    CHECK(input.reads == 3); // Probe, inspection snapshot and statistics.
+}
