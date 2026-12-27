@@ -1167,3 +1167,20 @@ TEST_CASE("FLAC frame decoding uses the same snapshot as STREAMINFO inspection")
     CHECK(actual.thumbnail == expected.thumbnail);
     CHECK(input.reads == 3); // Probe, inspection snapshot and statistics.
 }
+TEST_CASE("ZIP traces report a record budget that leaves no room for child events")
+{
+    for (auto records : { 10u, 11u }) {
+        Limits l;
+        l.unit = 2;
+        l.records = records;
+        auto a = inspectBytes(vectorBytes("wide.zip"), Format::Zip, l);
+        CAPTURE(records, a.description, a.nodes.size());
+        CHECK(a.status == Status::Complete);
+        CHECK(a.verified == 4);
+        CHECK(a.delivered == 4);
+        CHECK(a.nodes.size() == 10);
+        CHECK(a.description.find("Child trace unavailable within budget") != std::string::npos);
+        CHECK(fieldAt(a, "Payload", 73, 6).output == Range{ 0, 4 });
+        CHECK(std::ranges::none_of(a.nodes, [](auto &n) { return n.kind == Kind::Packet; }));
+    }
+}

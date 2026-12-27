@@ -141,18 +141,16 @@ std::string escaped(Wire bytes)
 void Inspection::nested(Format format, const std::vector<Range> &segments, Offset parent,
                         bool sameOutput)
 {
-    if (!parent || segments.empty() || !a.remainingRecords(limits))
+    if (segments.empty())
         return;
-    if (limits.output <= a.delivered) {
+    Limits budget = limits;
+    budget.records = a.remainingRecords(limits) / 2;
+    if (!parent || !budget.records || limits.output <= a.delivered) {
         a.description += " · Child trace unavailable within budget";
         return;
     }
-    Limits budget = limits;
-    budget.records = a.remainingRecords(limits) / 2;
     budget.preview = 0;
     budget.output -= a.delivered;
-    if (!budget.records)
-        return;
     std::vector<Offset> starts;
     Analysis decoded;
     if (ranges) {
