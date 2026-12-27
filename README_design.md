@@ -55,8 +55,11 @@ directories before enforcing the selected raster and workspace limits.
 An image decoder may temporarily retain 16 MiB of sample data and
 16 MiB of scratch. GIF can reserve two 16 MiB canvases for disposal.
 The returned snapshot retains only the configured byte prefix and a
-small RGBA thumbnail. A waveform uses at most 112 min/max bins per
-channel. Raw sample bytes remain available in the decoded view.
+small RGBA thumbnail. FLAC uses one input snapshot for STREAMINFO and
+frame decoding so a later source read cannot change the sample width.
+A waveform uses at most 112 min/max bins per channel. Rendering clamps
+each amplitude to the declared signed sample range before mapping it to
+a row. Raw sample bytes remain available in the decoded view.
 
 An inspectable unit stores a one-based ordinal. Choosing it starts a
 new generation against the same source, repeats the index and decodes
@@ -102,7 +105,12 @@ can use the remaining work allowance, including the filter byte on each
 row. When the child exceeds its budget the parent still opens with a
 trace limit message. A pending read, I/O failure or cancellation propagates
 to the inspection while retaining the parent index for an unchanged source.
+In the browser, a child read failure returns that snapshot to Qt and
+keeps the file available for another **Inspect selection** attempt.
+A failed initial read or page request still closes the file session.
 Child records use at most half the remaining slots before translation.
+With zero or one remaining slot, the trace limit message explains why
+no child records appear.
 Split fields become physical fragments, omitting any exact output claim
 for an individual fragment. PNG filtered scanline
 bytes have no direct output link to the reconstructed samples.

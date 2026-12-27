@@ -163,7 +163,10 @@ The ZIP tests inject cancellation, pending reads and I/O errors at the
 start of the second entry’s nested DEFLATE slice and retry the selection.
 The Qt test verifies that a literal `%1%2` entry name leaves the value
 and bit ranges intact. Truncated and invalid FLAC headers must produce
-no inferred PCM layout.
+no inferred PCM layout. A changing FLAC source presents 12-bit STREAMINFO
+once and reverts to 16 bits on later reads. Both the normal build and
+the sanitizer run compare its result against a fixed 12-bit snapshot.
+ZIP tests with 10 and 11 record slots check the child trace limit message.
 
 Local checks used dacoexec `3f6c735b0a4b9898bdbc324ff3d38d5e64e54b3f`,
 Qt 6.11.0, Clang 22.1.5, GCC 15.3 and Emscripten 4.0.7. Follow the
@@ -181,8 +184,8 @@ ctest --test-dir out/build/expanded-thread --output-on-failure -R 'rapid|interru
 ```
 
 The two core presets each passed 22 checks. Both codec-enabled Qt builds
-passed 83 checks, including the offscreen viewer and model tests. ASan
-and UBSan with fuzz smoke tests passed 86 checks. The four targeted
+passed 85 checks, including the offscreen viewer and model tests. ASan
+and UBSan with fuzz smoke tests passed 88 checks. The four targeted
 TSan checks passed. QML lint, QDoc and an
 offscreen launch of the installed binary passed. GCC reported LP64 cast
 warnings. The [FLAC diagnostic](../plan_fix_dacoexec.md) is resolved.
@@ -195,17 +198,20 @@ one engine at a time. The test also checked the Qt file picker, switched
 between both ZIP64 entries, applied raw LZMA settings, selected manual
 wrappers, cancelled a solid 7z decode with an 8 MiB prefix, matched
 DEFLATE records and decoded bytes, and measured the rendered PNG, QOI
-and waveform colors. No post-start requests were
-recorded. The expansion test reached a worker heap of 29,360,128 bytes
-with a sampled stack of 10,176 bytes and 67,570 input bytes copied.
+and waveform colors. The failure test makes FileReaderSync fail once on
+the six-byte DEFLATE slice at offset 73 in wide.zip. Both archive entries
+and the selected output remain available. Retrying through Qt restores
+the packet trace. No post-start requests were recorded. The expansion
+test reached a worker heap of 29,360,128 bytes with a sampled stack of
+10,208 bytes and 67,570 input bytes copied.
 Ten further small reopens left the heap size unchanged. Larger inputs may
 require more storage than these fixtures. Timings are individual
 observations during concurrent native builds and tests.
 
 | Browser | Startup | First page on a repeated open | Cancel response |
 | --- | --- | --- | --- |
-| Firefox 162.0.1 | 749 ms | <1 ms | 12 ms |
-| Chromium 161.0.8219.4 | 1257 ms | 0.8 ms | 11.7 ms |
+| Firefox 162.0.1 | 785 ms | 1 ms | <1 ms |
+| Chromium 161.0.8219.4 | 733 ms | 0.5 ms | 12.1 ms |
 
 Linux visible-window interaction, other native platforms, mobile browsers
 and cross-version compatibility outside the recorded toolchains remain
