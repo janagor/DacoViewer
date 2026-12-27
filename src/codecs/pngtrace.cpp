@@ -30,13 +30,15 @@ Read IdatSource::read(Offset at, std::span<Byte> target)
     std::copy_n(m_data.wire.data() + wire, n, target.data());
     return { n == target.size() ? ReadStatus::Ready : ReadStatus::Short, n };
 }
-std::vector<Range> PngData::fragments(Range bits) const
+std::vector<Range> PngData::fragments(Range bits, std::vector<Range> *chunks) const
 {
     std::vector<Range> spans;
     for (auto i = segment(*this, bits.begin); bits.begin < bits.end && i < segments.size(); ++i) {
         auto first = segments[i].begin * 8 + bits.begin - starts[i];
         auto count = std::min(bits.length(), segments[i].end * 8 - first);
         spans.push_back({ first, first + count });
+        if (chunks)
+            chunks->push_back({ segments[i].begin - 8, segments[i].end + 4 });
         bits.begin += count;
     }
     return spans;

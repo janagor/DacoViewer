@@ -147,7 +147,7 @@ display scaling happen after extraction.
 
 The source generation remains stable across experiments. Each run has a
 fresh worker generation and each query a fresh serial number. Replies
-must match all three. PNG message version 1 uses binary 64-bit fields
+must match all three. PNG message version 2 uses binary 64-bit fields
 inside the version 2 worker envelope. Credit limits each transfer to a
 64 KiB fragment, with an aggregate 3 MiB reply ceiling. New queries
 replace queued work. File pages remain available while a PNG query is
@@ -162,8 +162,16 @@ may begin mid-block, so a block lookup needs its own replay.
 Each viewport is assembled from sequential 512 × 512 tiles. At most one
 36 MiB display buffer and one 36 MiB staging buffer hold the nine-byte
 samples. A newer request discards any unfinished frame. Both image panes
-share the completed buffer. The session owns the return coordinate and
-channel so changing views preserves the path back to a pinned pixel.
+share the completed buffer. The residual surface exists only during Filter.
+The session stores the return coordinate, channel, byte and region. A
+stage change reuses the pending sample request. Leaving a separately
+paged row window resets the page and supersedes any obsolete reply.
+Each accepted reply carries a full-resolution 5 × 5 neighborhood and
+stored channels independent of the viewport. Scan bytes carry pass and
+line numbers. The worker maps the block prefix, end code and padding
+separately so these structural bits never acquire an output dependency.
+Physical positions are formatted from 64-bit offsets before reaching QML.
+Only the active visualization and expanded technical details are loaded.
 Keyboard, pointer and channel controls use the latest requested sample,
 including its byte and group dimensions. The details panel updates only
 when the matching worker response is complete. A filter marker uses the

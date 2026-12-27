@@ -40,7 +40,68 @@ QString code(const std::vector<uint8_t> &widths, unsigned index)
             value += 1u << (width - widths[i]);
     return QString::number(value, 2).rightJustified(width, '0');
 }
-QVariantMap pointDetails(const PngSummary &s, unsigned width, const PngReply &r)
+// Slice the selected instruction at both field and physical IDAT boundaries.
+// The model carries decimal file locations so QML never rounds a bit address.
+QVariantList bitGroups(const PngReply &r)
+{
+    QVariantList groups;
+    auto append = [&](const QString &name, Offset start, const std::string &text,
+                      const std::vector<Range> &fragments, Range field, bool selected) {
+        Offset at = start;
+        for (auto part : fragments) {
+            Offset begin = std::max(field.begin, at);
+            Offset end = std::min(field.end, at + part.length());
+            if (begin < end && end - start <= text.size()) {
+                auto wire = part.begin + begin - at;
+                QStringList locations;
+                for (auto bit = begin; bit < end; ++bit) {
+                    auto fileBit = wire + (bit - begin);
+                    locations.append(QString("IDAT bit %1   ·   file %2.%3   ·   %4")
+                                             .arg(bit)
+                                             .arg(fileBit / 8)
+                                             .arg(fileBit % 8)
+                                             .arg(name));
+                }
+                groups.append(QVariantMap{
+                        { "locations", locations },
+                        { "name", name },
+                        { "selected", selected },
+                        { "bits", QString::fromStdString(text.substr(begin - start, end - begin)) },
+                        { "logical", QString::number(begin) },
+                        { "file", QString::number(wire / 8) },
+                        { "bit", int(wire % 8) } });
+            }
+            at += part.length();
+        }
+    };
+    auto structure = [&](const QString &name, const BitField &f) {
+        append(name, f.begin, f.bits, f.fragments, { f.begin, f.begin + f.bits.size() }, false);
+    };
+    structure("Header", r.header);
+    auto &t = r.token;
+    if (t.number) {
+        auto start = t.bits.begin;
+        if (!t.code.length())
+            start += 8 * (r.filtered - t.output.begin);
+        auto add = [&](const QString &name, Range field) {
+            append(name, start, r.ribbon, r.fragments, field, true);
+        };
+        if (!t.code.length())
+            add("Payload", { start, start + 8 });
+        else if (!t.distance)
+            add("Literal", t.code);
+        else {
+            add("Length", t.code);
+            add("Length extra", { t.code.end, t.distanceCode.begin });
+            add("Distance", t.distanceCode);
+            add("Distance extra", { t.distanceCode.end, t.bits.end });
+        }
+    }
+    structure("End of block", r.eob);
+    structure("Padding", r.paddingBits);
+    return groups;
+}
+QVariantMap pointDetails(const PngSummary &s, unsigned width, unsigned height, const PngReply &r)
 {
     auto c = channels(s);
     auto label = [&](unsigned channel, unsigned byte) {
@@ -55,48 +116,61 @@ QVariantMap pointDetails(const PngSummary &s, unsigned width, const PngReply &r)
                                              .arg(b.number)
                                              .arg(types.value(int(b.type)))
                                              .arg(span(b.bits)) } });
+    QVariantMap m{ { "blocks", blocks }, { "bitGroups", bitGroups(r) } };
+    QVariantList alphabets;
+    const QStringList names{ "Code lengths", "Literal / length", "Distance" };
+    for (auto i : { 1u, 2u, 0u }) {
+        if (std::ranges::any_of(r.widths[i], [](auto value) { return value != 0; }))
+            alphabets.append(QVariantMap{ { "number", i }, { "label", names[int(i)] } });
+    }
+    m["alphabets"] = alphabets;
+    auto b = std::ranges::find(r.blocks, t.block, &Block::number);
+    if (b != r.blocks.end()) {
+        m["blockType"] = types.value(int(b->type));
+        m["blockRange"] = span(b->bits);
+        if (!b->type)
+            m["payload"] = span({ b->bits.end - 8 * b->output.length(), b->bits.end });
+    }
     if (r.blockOnly()) {
-        auto b = std::ranges::find(r.blocks, t.block, &Block::number);
         auto description = QString("Block %1 · %2 · IDAT bits %3 · output %4 · empty")
                                    .arg(t.block)
                                    .arg(types.value(int(b->type)))
                                    .arg(span(b->bits))
                                    .arg(span(b->output));
-        return { { "blockOnly", true },
-                 { "block", double(t.block) },
-                 { "blocks", blocks },
-                 { "operation", description },
-                 { "path", description },
-                 { "logical", description },
-                 { "construction", QString::fromStdString(r.construction) },
-                 { "channel", r.pixel.channel },
-                 { "byte", r.pixel.byte } };
+        m.insert(QVariantMap{ { "blockOnly", true },
+                              { "block", double(t.block) },
+                              { "operation", description },
+                              { "path", description },
+                              { "logical", description },
+                              { "construction", QString::fromStdString(r.construction) },
+                              { "channel", r.pixel.channel },
+                              { "byte", r.pixel.byte } });
+        return m;
     }
     auto v = r.pixel;
-    QVariantMap m{ { "blocks", blocks },
-                   { "x", v.x },
-                   { "y", v.y },
-                   { "channel", v.channel },
-                   { "byte", v.byte },
-                   { "pass", r.pass },
-                   { "line", r.line },
-                   { "dx", r.dx },
-                   { "dy", r.dy },
-                   { "row", double(r.row) },
-                   { "marker", double(r.marker) },
-                   { "at", double(r.filtered) },
-                   { "filter", r.filter },
-                   { "filterName", filters.value(int(r.filter)) },
-                   { "markerOnly", bool(r.isMarker) },
-                   { "token", double(t.number) },
-                   { "block", double(t.block) },
-                   { "length", double(t.output.length()) },
-                   { "distance", t.distance },
-                   { "begin", double(t.output.begin) },
-                   { "history", int(r.history.size()) },
-                   { "copyMarker", bool(r.copiedMarker) },
-                   { "construction", QString::fromStdString(r.construction) },
-                   { "error", QString::fromStdString(r.error) } };
+    m.insert(QVariantMap{ { "x", v.x },
+                          { "y", v.y },
+                          { "channel", v.channel },
+                          { "byte", v.byte },
+                          { "pass", r.pass },
+                          { "line", r.line },
+                          { "dx", r.dx },
+                          { "dy", r.dy },
+                          { "row", double(r.row) },
+                          { "marker", double(r.marker) },
+                          { "at", double(r.filtered) },
+                          { "filter", r.filter },
+                          { "filterName", filters.value(int(r.filter)) },
+                          { "markerOnly", bool(r.isMarker) },
+                          { "token", double(t.number) },
+                          { "block", double(t.block) },
+                          { "length", double(t.output.length()) },
+                          { "distance", t.distance },
+                          { "begin", double(t.output.begin) },
+                          { "history", int(r.history.size()) },
+                          { "copyMarker", bool(r.copiedMarker) },
+                          { "construction", QString::fromStdString(r.construction) },
+                          { "error", QString::fromStdString(r.error) } });
     if (t.distance && !r.copiedMarker) {
         m["copyX"] = r.copied.x;
         m["copyY"] = r.copied.y;
@@ -110,6 +184,21 @@ QVariantMap pointDetails(const PngSummary &s, unsigned width, const PngReply &r)
                                       .arg(r.filter)
                                       .arg(r.marker);
     } else {
+        QVariantList grid, values;
+        for (int i = 0; i < 25; ++i) {
+            int x = int(v.x) + i % 5 - 2, y = int(v.y) + i / 5 - 2;
+            auto cell = r.neighborhood[size_t(i)];
+            grid.append(QVariantMap{
+                    { "x", x },
+                    { "y", y },
+                    { "valid", unsigned(x) < width && unsigned(y) < height },
+                    { "value", cell.sample },
+                    { "color", "#" + hex(cell.rgba & 255) + hex(cell.rgba >> 8, 6) } });
+        }
+        for (unsigned i = 0; i < s.channels; ++i)
+            values.append(r.channels[i]);
+        m["grid"] = grid;
+        m["values"] = values;
         m["sample"] = r.sample;
         m["sequence"] = double(r.sequence);
         m["left"] = r.left;
@@ -139,6 +228,10 @@ QVariantMap pointDetails(const PngSummary &s, unsigned width, const PngReply &r)
             unsigned capacity = 8 / s.depth;
             samples = std::min(capacity, r.col % capacity + 1 + (width - 1 - v.x) / r.dx);
             m["samplesInByte"] = samples;
+            m["packed"] = QString("bits %1…%2 · %3 samples")
+                                  .arg(r.shift + s.depth - 1)
+                                  .arg(r.shift)
+                                  .arg(samples);
             m["geometry"] = m["geometry"].toString()
                     + QString("\nPacked bits %1…%2 (LSB = 0) · %3 trailing pad bits in row · %4 in "
                               "this byte")
@@ -149,6 +242,7 @@ QVariantMap pointDetails(const PngSummary &s, unsigned width, const PngReply &r)
                                                 : QString("%1 samples").arg(samples));
         }
         int signedByte = r.residual < 128 ? int(r.residual) : int(r.residual) - 256;
+        m["signedByte"] = signedByte;
         m["formula"] = QString("%1 + (%2) mod 256 = %3 · residual 0x%4")
                                .arg(r.prediction)
                                .arg(signedByte)
@@ -165,6 +259,8 @@ QVariantMap pointDetails(const PngSummary &s, unsigned width, const PngReply &r)
                 r.intervals, [&](Range interval) { return interval.contains(b.at); });
         cells.append(QVariantMap{ { "at", double(b.at) },
                                   { "row", double(b.row) },
+                                  { "line", b.line },
+                                  { "pass", b.pass },
                                   { "marker", bool(b.marker) },
                                   { "name", b.marker ? "F" : label(b.channel, b.byte) },
                                   { "hex", hex(b.value) },
@@ -172,6 +268,30 @@ QVariantMap pointDetails(const PngSummary &s, unsigned width, const PngReply &r)
                                   { "produced", t.output.contains(b.at) } });
     }
     m["scan"] = cells;
+    if (t.number) {
+        // Align the output and its source without spanning the intervening
+        // distance. Future overlapping reads are in the same scan window.
+        QVariantList pairs;
+        for (auto &item : r.scan) {
+            if (!t.output.contains(item.at) || item.at + 2 < r.filtered || item.at > r.filtered + 2)
+                continue;
+            QVariantMap pair{ { "at", double(item.at) }, { "hex", hex(item.value) } };
+            if (t.distance) {
+                Offset source = item.at - t.distance;
+                if (source < r.historyStart)
+                    continue;
+                if (source < r.filtered)
+                    pair["source"] = hex(
+                            std::to_integer<unsigned>(r.history[size_t(source - r.historyStart)]));
+                else if (source >= r.scan.front().at)
+                    pair["source"] = hex(r.scan[size_t(source - r.scan.front().at)].value);
+                else
+                    continue;
+            }
+            pairs.append(pair);
+        }
+        m["pairs"] = pairs;
+    }
     QStringList intervals;
     for (auto interval : r.intervals)
         intervals << span(interval);
@@ -201,6 +321,9 @@ QVariantMap pointDetails(const PngSummary &s, unsigned width, const PngReply &r)
             auto path = [&](unsigned alphabet, unsigned symbol, Range bits, Offset next) {
                 auto digits = code(r.widths[alphabet], symbol);
                 m[alphabet == 1 ? "literalCode" : "distanceCode"] = digits;
+                auto extra = QString::fromStdString(r.ribbon).mid(
+                        qsizetype(bits.end - t.bits.begin), qsizetype(next - bits.end));
+                m[alphabet == 1 ? "lengthExtra" : "distanceExtra"] = extra;
                 QStringList branches;
                 for (auto ch : digits)
                     branches << QString(ch);
@@ -230,6 +353,7 @@ QVariantMap pointDetails(const PngSummary &s, unsigned width, const PngReply &r)
         auto ribbon = QString::fromStdString(r.ribbon);
         for (auto part : r.fragments) {
             parts.append(QVariantMap{ { "at", double(part.begin) },
+                                      { "file", QString::number(part.begin / 8) },
                                       { "text",
                                         QString("File %1.%2 · %3")
                                                 .arg(part.begin / 8)
@@ -262,7 +386,7 @@ QVariantMap Controller::png() const
     QStringList counts;
     for (int i = 0; i < 5; ++i)
         counts << QString("%1 %2").arg(filters[i]).arg(s.filters[size_t(i)]);
-    auto stats = QString("Final · raster %1 B · scanlines %2 B · DEFLATE %3 B · zlib %4 B · PNG %5 "
+    auto stats = QString("Packed raster %1 B · Scanlines %2 B · DEFLATE %3 B · IDAT %4 B · PNG %5 "
                          "B · raster/file %6×")
                          .arg(s.raster)
                          .arg(s.filtered)
@@ -293,6 +417,7 @@ QVariantMap Controller::png() const
              { "stats", stats },
              { "distribution", distribution },
              { "comparison", comparison },
+             { "filtered", double(s.filtered) },
              { "rows", double(s.rows) },
              { "blocks", double(s.blocks) },
              { "tokens", double(s.tokens) },
@@ -313,11 +438,12 @@ QVariantMap Controller::sampleCursor() const
 }
 void Controller::resetPoint()
 {
-    m_reveal = false;
+    m_selectionPending = false;
     m_pinned = false;
     m_hoverId = 0;
     m_hoverText.clear();
     m_point.clear();
+    m_pngScope.clear();
     m_breadcrumb.reset();
     m_viewport.clear();
     m_reply = { };
@@ -362,13 +488,18 @@ QVariantMap Controller::breadcrumb() const
 {
     if (!m_breadcrumb)
         return { };
-    auto p = *m_breadcrumb;
-    return { { "x", p.x }, { "y", p.y }, { "c", p.channel }, { "b", p.byte } };
+    auto p = m_breadcrumb->pixel;
+    return { { "x", p.x },
+             { "y", p.y },
+             { "c", p.channel },
+             { "b", p.byte },
+             { "gw", m_breadcrumb->groupWidth },
+             { "gh", m_breadcrumb->groupHeight } };
 }
 void Controller::remember()
 {
     if (!m_breadcrumb && m_pinned && m_query.locate == Locate::Pixel)
-        m_breadcrumb = m_query.pixel;
+        m_breadcrumb = m_query;
 }
 void Controller::followPixel(int x, int y)
 {
@@ -376,6 +507,7 @@ void Controller::followPixel(int x, int y)
     auto origin = m_breadcrumb;
     pin(x, y, int(m_query.pixel.channel), int(m_query.pixel.byte));
     m_breadcrumb = origin;
+    emit cursorChanged();
 }
 void Controller::pin(int x, int y, int channel, int byte, int width, int height)
 {
@@ -384,9 +516,11 @@ void Controller::pin(int x, int y, int channel, int byte, int width, int height)
         || unsigned(byte) > unsigned(m_snapshot->png->depth == 16))
         return;
     m_breadcrumb.reset();
+    m_pngScope.clear();
     emit pinned();
     m_pinned = true;
-    m_reveal = true;
+    m_selectionPending = true;
+    m_query.scanFrom = UINT64_MAX;
     m_query.pixel = { unsigned(x), unsigned(y), unsigned(channel), unsigned(byte) };
     m_query.groupWidth = std::clamp(unsigned(width), 1u, 64u);
     m_query.groupHeight = std::clamp(unsigned(height), 1u, 64u);
@@ -442,17 +576,20 @@ void Controller::locate(int by, int at)
 void Controller::navigate(Locate by, Offset at)
 {
     remember();
+    m_pngScope.clear();
     emit pinned();
     m_pinned = true;
-    m_reveal = true;
+    m_selectionPending = true;
     m_query.groupWidth = m_query.groupHeight = 1;
+    m_query.scanFrom = UINT64_MAX;
     m_query.locate = by;
     m_query.at = at;
     submit();
 }
 void Controller::unpin()
 {
-    m_reveal = false;
+    m_pngScope.clear();
+    m_selectionPending = false;
     emit pinned();
     m_pinned = false;
     m_point["pinned"] = false;
@@ -486,16 +623,18 @@ void Controller::pngRun(int filter)
     // from scratch in the new run.
     bool pinnedBefore = m_pinned && query.locate == Locate::Pixel;
     if (m_breadcrumb) {
-        query.pixel = *m_breadcrumb;
-        query.groupWidth = query.groupHeight = 1;
+        query.pixel = m_breadcrumb->pixel;
+        query.groupWidth = m_breadcrumb->groupWidth;
+        query.groupHeight = m_breadcrumb->groupHeight;
         pinnedBefore = true;
     }
     clear();
     m_query = query;
+    m_query.scanFrom = UINT64_MAX;
     m_query.locate = Locate::Pixel;
     m_query.run = m_generation;
     m_pinned = pinnedBefore;
-    m_reveal = pinnedBefore;
+    m_selectionPending = pinnedBefore;
     m_originalStats = stats;
     m_filter = filter;
     Job job{ m_generation, { }, Format::Png, m_limits };
@@ -553,7 +692,7 @@ void Controller::acceptPng(PngReply reply)
         }
     }
     m_resolving = false;
-    bool reveal = std::exchange(m_reveal, false);
+    bool reveal = std::exchange(m_selectionPending, false);
     reply.replayed = m_replayed;
     m_reply = std::move(reply);
     auto &r = m_reply;
@@ -576,7 +715,7 @@ void Controller::acceptPng(PngReply reply)
     m_query.pixel = r.pixel;
     m_query.locate = r.blockOnly() ? Locate::Block : r.isMarker ? Locate::Filtered : Locate::Pixel;
     m_query.at = r.blockOnly() ? r.token.block : r.filtered;
-    m_point = pointDetails(*m_snapshot->png, m_snapshot->width, r);
+    m_point = pointDetails(*m_snapshot->png, m_snapshot->width, m_snapshot->height, r);
     if (!m_query.step)
         m_point["error"] = "Viewport exceeds 4 million samples · zoom in or reduce window size";
     m_point["pinned"] = m_pinned;
@@ -589,7 +728,9 @@ void Controller::acceptPng(PngReply reply)
     m_point["tw"] = m_query.width;
     m_point["th"] = m_query.height;
     m_point["step"] = m_query.step;
-    if (m_pinned) {
+    // Tile and scan-window refreshes keep the same instruction. Reapplying
+    // the pin would steal file focus from a later IDAT fragment.
+    if (reveal && m_pinned) {
         m_selected = nullptr;
         m_alternatives.clear();
         if (!r.fragments.empty()) {
@@ -614,6 +755,103 @@ void Controller::acceptPng(PngReply reply)
     emit resolvingChanged();
     if (reveal && m_pinned && !r.blockOnly())
         emit revealPixel(int(r.pixel.x), int(r.pixel.y));
+}
+void Controller::rowWindow(int from)
+{
+    if (!m_snapshot || !m_snapshot->png)
+        return;
+    auto start = from < 0 ? UINT64_MAX : Offset(from);
+    if (start != m_query.scanFrom && (from < 0 || start < m_snapshot->png->filtered)) {
+        m_query.scanFrom = start;
+        submit();
+    }
+}
+QVariantMap Controller::pngLink(QString offset, int group)
+{
+    if (!m_snapshot || !m_snapshot->png || m_selectionPending)
+        return { };
+    // Resolve links against the accepted worker reply. Structural fields
+    // have a wire mask, but no output instruction or pixel.
+    QVariantMap link;
+    if (group < 0) {
+        for (auto chunk : chunks())
+            if (chunk.toMap().value("file") == offset) {
+                link = chunk.toMap();
+                break;
+            }
+    } else {
+        link = m_point.value("bitGroups").toList().value(group).toMap();
+    }
+    if (link.isEmpty() || link.value("file") != offset)
+        return { };
+    Offset at = offset.toULongLong();
+    unsigned bit = link.value("bit").toUInt();
+    if (!link.value("selected").toBool() || group < 0) {
+        auto begin = at * 8 + bit;
+        auto length = group < 0 ? link.value("size").toULongLong() * 8
+                                : Offset(link.value("bits").toString().size());
+        remember();
+        unpin();
+        m_alternatives.clear();
+        m_pngScope = QString("%1 · file bits %2\nEnclosing structure · no unique pixel link.")
+                             .arg(link.value("name").toString(), span({ begin, begin + length }));
+        m_input.fragments({ { begin, begin + length } });
+        emit selected();
+    }
+    return { { "row", m_input.reveal(at) }, { "column", int(at % 8) }, { "bit", bit } };
+}
+QVariantList Controller::chunks() const
+{
+    QVariantList result;
+    if (!m_snapshot || !m_snapshot->png)
+        return result;
+    auto &r = m_reply;
+    auto bit = r.fragments.empty()
+            ? (r.header.fragments.empty() ? 0 : r.header.fragments.front().begin)
+            : r.fragments.front().begin;
+    // Keep at most twelve neighbors either side of the instruction, even
+    // when the file splits every compressed byte into its own chunk.
+    int after = 0;
+    size_t linked = 0;
+    for (auto &node : m_snapshot->nodes) {
+        if (node.kind != Kind::Scope || node.parent || node.label.size() != 4)
+            continue;
+        if (node.bits.end <= bit && result.size() >= 12)
+            result.removeFirst();
+        if (node.bits.begin > bit && ++after > 12)
+            break;
+        bool selected = std::ranges::any_of(
+                r.fragments, [&](auto part) { return node.bits.contains(part.begin); });
+        if (selected)
+            ++linked;
+        result.append(QVariantMap{ { "name", QString::fromStdString(node.label) },
+                                   { "file", QString::number(node.bits.begin / 8) },
+                                   { "size", QString::number(node.bits.length() / 8) },
+                                   { "selected", selected } });
+    }
+    if (linked < r.chunks.size()) {
+        result.clear();
+        for (auto chunk : r.chunks)
+            result.append(QVariantMap{ { "name", "IDAT" },
+                                       { "file", QString::number(chunk.begin) },
+                                       { "size", QString::number(chunk.length()) },
+                                       { "selected", true } });
+    }
+    return result;
+}
+QVariantList Controller::historyBins() const
+{
+    QVariantList result;
+    const auto &bytes = m_reply.history;
+    auto stride = (bytes.size() + 127) / 128;
+    for (size_t i = 0; i < bytes.size(); i += stride) {
+        auto end = std::min(i + stride, bytes.size());
+        unsigned total = 0;
+        for (auto j = i; j < end; ++j)
+            total += std::to_integer<unsigned>(bytes[j]);
+        result.append(double(total) / double(end - i) / 255.);
+    }
+    return result;
 }
 QString Controller::history(int index) const
 {

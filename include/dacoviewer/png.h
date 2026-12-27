@@ -35,12 +35,23 @@ struct PngQuery
     Offset at = 0;
     unsigned left = 0, top = 0, width = 0, height = 0, step = 1;
     unsigned groupWidth = 1, groupHeight = 1;
+    Offset scanFrom = UINT64_MAX; // Follow the selection unless browsing a byte page.
     bool operator==(const PngQuery &) const = default;
 };
 struct ScanByte
 {
     Offset at = 0, row = 0;
-    unsigned value = 0, channel = 0, byte = 0, marker = 0;
+    unsigned value = 0, channel = 0, byte = 0, marker = 0, pass = 0, line = 0;
+};
+struct BitField
+{
+    Offset begin = 0;
+    std::string bits;
+    std::vector<Range> fragments;
+};
+struct Neighbor
+{
+    unsigned sample = 0, rgba = 0;
 };
 struct Instruction
 {
@@ -83,10 +94,15 @@ struct PngReply
     Offset historyStart = 0;
     Bytes history;
     std::vector<Range> fragments, intervals;
+    // Physical IDAT byte extents for exact links even when tree records ran out.
+    std::vector<Range> chunks;
     std::vector<ScanByte> scan;
     std::vector<Instruction> tokens;
     std::vector<Block> blocks;
     PngTile tile;
+    std::array<Neighbor, 25> neighborhood{ };
+    std::array<unsigned, 4> channels{ };
+    BitField header, eob, paddingBits;
     // A block without any output still has a header, boundaries and codebook.
     bool blockOnly() const { return token.block != 0 && token.number == 0; }
 };

@@ -117,7 +117,7 @@ window.Worker = class extends Worker {
             if (data.type === "cancelled") report.delay = performance.now() - report.cancel;
             if (data.type !== "batch") return;
             if (this === window.viewerWorker && data.id !== report.expected) return;
-            if (data.kind === 7 && data.pngVersion === 1 && data.bytes.length > 800 && data.bytes.length < 8192) {
+            if (data.kind === 7 && data.pngVersion === 2 && data.bytes.length > 800 && data.bytes.length < 8192) {
                 report.png = Array.from(data.bytes);
             }
             if (this === window.probe && data.kind === 5 && data.id === "solid") {
@@ -249,7 +249,7 @@ def png_selection(page, corpus):
     pick(page, "worked.png", (corpus / "worked.png").read_bytes())
     page.wait_for_function("report.done && report.png")
     page.wait_for_timeout(350)
-    page.mouse.click(344, 420, delay=50)
+    page.mouse.click(460, 500, delay=50)
     page.wait_for_function("report.png?.[24] === 1 && report.png?.[28] === 1")
     packet = bytes(page.evaluate("report.png"))
     assert struct.unpack_from("<5I", packet, 24) == (1, 1, 0, 0, 120)
@@ -267,25 +267,38 @@ def png_selection(page, corpus):
             const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
             ctx.drawImage(bitmap, 0, 0);
             const p = ctx.getImageData(0,0,bitmap.width,bitmap.height).data;
-            let outline=0, numbers=0, bits=0;
+            const colors = [0xfa8e90, 0xe59926, 0x20584f, 0x6595c9, 0x76e5c4, 0xdcb4ff];
+            let outline=0, counts=colors.map(() => 0), heat=0;
             for(let i=0;i<p.length;i+=4) {
                 const x=(i/4)%bitmap.width, y=Math.floor((i/4)/bitmap.width);
-                if (y<600 && p[i]===118 && p[i+1]===255 && p[i+2]===226) ++outline;
-                if (x>335 && x<398 && y>460 && y<507 && p[i]>185 && p[i+1]>185 && p[i+2]>185) ++numbers;
-                if (y>625 && p[i]===32 && p[i+1]===88 && p[i+2]===79) ++bits;
+                if (y<165 || y>725) continue;
+                const rgb=(p[i]<<16) + (p[i+1]<<8) + p[i+2];
+                if (x<700 && rgb===0x76ffe2) ++outline;
+                if (x>705) {
+                    const k=colors.indexOf(rgb);
+                    if (k>=0) ++counts[k];
+                    if (p[i]>200 && p[i+1]>120 && p[i+2]===38) ++heat;
+                }
             }
             bitmap.close();
-            return [outline,numbers,bits];
+            counts[1]=heat;
+            return [outline,counts];
         }""", png)
 
-    outline, numbers, _ = rendered()
-    assert outline > 500 and numbers > 5, (outline, numbers)
-    page.mouse.move(1195, 836)
+    # Check rendered channel bars, heatmap, selected byte, history, code
+    # path and structural bits. The left raster must stay mounted throughout.
+    for stage, minimum in enumerate((300, 10000, 1000, 1000, 800, 20)):
+        if stage:
+            page.mouse.click(125 + stage * 230, 148, delay=40)
+        outline, counts = rendered()
+        assert outline > 500 and counts[stage] > minimum, (stage, outline, counts)
+        assert bool(counts[1]) == (stage == 1), (stage, counts)
+    page.mouse.move(321, 868)
     page.mouse.down()
-    page.mouse.move(305, 836, steps=7)
+    page.mouse.move(1240, 868, steps=7)
     page.mouse.up()
-    outline, _, bits = rendered()
-    assert outline > 500 and bits > 1000, (outline, bits)
+    outline, counts = rendered()
+    assert outline > 500 and counts[0] > 300, (outline, counts)
     # Cancel an in-flight PNG analysis, then select the same coordinate
     # from a different source generation through the real picker.
     pick(page, "trace.png", (corpus / "trace.png").read_bytes())
@@ -294,7 +307,7 @@ def png_selection(page, corpus):
     pick(page, "again.png", (corpus / "worked.png").read_bytes())
     page.wait_for_function("report.done && report.png")
     assert bytes(page.evaluate("report.png"))[24:32] == bytes(8)
-    print("PNG picker, exact fragments, scrub, cancellation and replacement passed")
+    print("PNG picker, six linked views, exact fragments, scrub, cancellation and replacement passed")
 
 
 def replay_bounds(page):
@@ -434,12 +447,12 @@ def run(engine, url):
         return report, fmt, status, delivered, verified
 
     def choose_format(index):
-        page.mouse.click(419, 30)
-        page.wait_for_timeout(150)
-        page.keyboard.press("Home")
+        page.mouse.click(419, 30, delay=60)
+        page.wait_for_timeout(200)
+        page.keyboard.press("Home", delay=20)
         for _ in range(index):
-            page.keyboard.press("ArrowDown")
-        page.keyboard.press("Enter")
+            page.keyboard.press("ArrowDown", delay=20)
+        page.keyboard.press("Enter", delay=20)
         page.wait_for_timeout(300)
 
     corpus_root = Path(__file__).parent / "corpus"
@@ -456,6 +469,9 @@ def run(engine, url):
     report, *values = result()
     assert values == [16, 0, 4, 0], values
     assert [bytes(buf) for k, buf in report["parts"] if k == 3] == [b"ABCD"]
+    # The worker delivers completion before Qt processes it and updates the
+    # format selector. Allow the same settling time as after other opens.
+    page.wait_for_timeout(300)
     for index, name in ((17, "raw2"), (15, "sample.lzma"), (19, "sample.br"),
                         (8, "wrapped.tgz"), (9, "wrapped.tbz")):
         choose_format(index)
@@ -620,8 +636,8 @@ def run(engine, url):
     # Supersede an expensive last-pixel replay while it is yielding. All four
     # same-generation file page slots must receive a response during the switch.
     def query(number, x, y, tile):
-        return list(struct.pack("<QQQIIIIIQIIIIIII", generation, generation, number,
-                                x, y, 0, 0, 0, 0, 0, 0, tile, tile, 1, 1, 1))
+        return list(struct.pack("<QQQIIIIIQIIIIIIIQ", generation, generation, number,
+                                x, y, 0, 0, 0, 0, 0, 0, tile, tile, 1, 1, 1, 2**64 - 1))
 
     page.evaluate("""([id, first, second]) => {
         report.pages = [];
@@ -634,7 +650,7 @@ def run(engine, url):
         };
         probe.addEventListener('message', receive);
         const request = (number, bytes) =>
-            probe.postMessage({type:'png',id,version:2,pngVersion:1,request:String(number),
+            probe.postMessage({type:'png',id,version:2,pngVersion:2,request:String(number),
                                bytes:new Uint8Array(bytes)});
         request(1, first);
         setTimeout(() => {

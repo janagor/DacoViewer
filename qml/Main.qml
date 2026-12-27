@@ -111,6 +111,7 @@ ApplicationWindow {
         }
     }
     property bool showBytes: false
+    property bool returnFromBit: false
     Session {
         id: session
         objectName: "session"
@@ -120,7 +121,13 @@ ApplicationWindow {
             if (!packetCount)
                 playback.stop();
         }
+        onPointChanged: {
+            if (root.returnFromBit && point.pinned && !point.error)
+                root.showBytes = false;
+            root.returnFromBit = false;
+        }
         onSelected: {
+            wire.target = null;
             if (selectedId !== "") {
                 tree.expandToIndex(treeIndex());
                 tree.positionViewAtIndex(treeIndex(), TableView.Contain);
@@ -186,6 +193,7 @@ ApplicationWindow {
             }
             Button {
                 visible: !!session.png.width
+                objectName: "pngFileView"
                 text: root.showBytes ? "Pixels" : "File view"
                 onClicked: root.showBytes = !root.showBytes
             }
@@ -213,6 +221,10 @@ ApplicationWindow {
         id: pane
         required property bool decoded
         property bool binary: false
+        property var target: null
+        readonly property int addressWidth: 115
+        readonly property int cellWidth: binary ? 76 : 36
+        readonly property int gap: 2
         model: decoded ? session.output : session.input
         clip: true
         boundsBehavior: Flickable.StopAtBounds
@@ -223,10 +235,10 @@ ApplicationWindow {
             required property var cells
             required property int index
             height: 28
-            spacing: 2
+            spacing: pane.gap
             Label {
                 text: line.address
-                width: 115
+                width: pane.addressWidth
                 color: root.muted
                 font.family: "monospace"
                 anchors.verticalCenter: parent.verticalCenter
@@ -238,7 +250,7 @@ ApplicationWindow {
                     required property int index
                     required property var modelData
                     height: 26
-                    width: pane.binary ? 76 : 36
+                    width: pane.cellWidth
                     radius: 3
                     color: cell.modelData.mask ? "#20584f" : hover.hovered ? "#2a3d54" : "transparent"
                     HoverHandler {
@@ -264,9 +276,14 @@ ApplicationWindow {
                                 text: cell.modelData.bits[index]
                                 font.family: "monospace"
                                 font.pixelSize: 13
-                                color: cell.modelData.mask & (128 >> index) ? root.accent : root.muted
+                                readonly property bool focusedBit: pane.target?.row === line.index && pane.target.column === cell.index && pane.target.bit === 7 - index
+                                objectName: focusedBit ? "pngFocusedBit" : ""
+                                color: focusedBit ? "#ffbc66" : cell.modelData.mask & (128 >> index) ? root.accent : root.muted
                                 TapHandler {
-                                    onTapped: session.hit(pane.decoded, line.index, cell.index, 7 - digit.index)
+                                    onTapped: {
+                                        session.hit(pane.decoded, line.index, cell.index, 7 - digit.index);
+                                        root.returnFromBit = !!session.png.width && session.resolving;
+                                    }
                                 }
                             }
                         }
@@ -284,8 +301,8 @@ ApplicationWindow {
     }
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 20
-        spacing: 12
+        anchors.margins: session.png.width && !root.showBytes ? 12 : 20
+        spacing: session.png.width && !root.showBytes ? 4 : 12
         Flickable {
             id: tuning
             Layout.fillWidth: true
@@ -387,31 +404,27 @@ ApplicationWindow {
             }
         }
         Loader {
-            active: !!session.png.width && !root.showBytes
-            visible: active
+            active: !!session.png.width
+            visible: active && !root.showBytes
             Layout.fillHeight: true
             Layout.fillWidth: true
             sourceComponent: PngInspector {
                 controller: session
-                wirePane: Component {
-                    BytePane {
-                        id: ribbonPane
-                        decoded: false
-                        binary: true
-                        contentWidth: 840
-                        ScrollBar.horizontal: ScrollBar {}
-                        Component.onCompleted: {
-                            if (session.point.parts?.length)
-                                positionViewAtIndex(Math.floor(session.point.parts[0].at / 64), ListView.Center);
-                        }
-                        Connections {
-                            target: session
-                            function onScroll(inputRow: int, outputRow: int) {
-                                if (inputRow >= 0)
-                                    ribbonPane.positionViewAtIndex(inputRow, ListView.Center);
-                            }
-                        }
-                    }
+                onOpenFile: (offset, groupIndex) => {
+                    const location = session.pngLink(offset, groupIndex);
+                    if (location.row === undefined)
+                        return;
+                    root.showBytes = true;
+                    binarySwitch.checked = true;
+                    wire.target = location;
+                    Qt.callLater(function () {
+                        if (!root.showBytes || !wire.target)
+                            return;
+                        wire.positionViewAtIndex(location.row, ListView.Center);
+                        const center = wire.addressWidth + wire.gap + location.column * (wire.cellWidth + wire.gap) + wire.cellWidth / 2;
+                        const x = wire.mapToItem(fileView.contentItem, center, 0).x;
+                        fileView.contentX = Math.max(0, Math.min(fileView.contentWidth - fileView.width, x - fileView.width / 2));
+                    });
                 }
             }
         }
@@ -523,13 +536,14 @@ ApplicationWindow {
                             onClicked: session.replay(byteOffset.text)
                         }
                         CheckBox {
+                            id: binarySwitch
                             text: "Bits"
-                            onToggled: wire.binary = checked
                         }
                     }
                     BytePane {
                         id: wire
                         objectName: "inputBytes"
+                        binary: binarySwitch.checked
                         decoded: false
                         Layout.fillWidth: true
                         Layout.fillHeight: true

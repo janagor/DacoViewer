@@ -120,7 +120,8 @@ void PngSurface::paint(QPainter *painter)
                              dashed ? Qt::DashLine : Qt::SolidLine));
         painter->drawRect(cell);
     };
-    int mode = n("filter"), dx = n("dx") * std::max(1, 8 / m_view.value("depth", 8).toInt());
+    int mode = m_view.value("predictors").toBool() ? n("filter") : 0,
+        dx = n("dx") * std::max(1, 8 / m_view.value("depth", 8).toInt());
     int left = x - dx, above = y - n("dy");
     if (mode == 1 || mode >= 3)
         box(left, y, true);
@@ -128,7 +129,7 @@ void PngSurface::paint(QPainter *painter)
         box(x, above, true);
     if (mode == 4)
         box(left, above, true);
-    if (n("distance") && !n("copyMarker") && (n("copyX") != x || n("copyY") != y)) {
+    if (linked && n("distance") && !n("copyMarker") && (n("copyX") != x || n("copyY") != y)) {
         QLineF link(pos(n("copyX") + .5, n("copyY") + .5), center);
         painter->setPen(QPen(QColor("#ff88bd"), 3));
         painter->drawLine(link);

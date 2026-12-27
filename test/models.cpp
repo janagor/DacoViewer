@@ -201,12 +201,39 @@ int main(int argc, char **argv)
         if (controller.point()["sample"].toInt() != 120
             || controller.point()["parts"].toList().size() != 2)
             return 42;
+        auto point = controller.point();
+        auto grid = point["grid"].toList();
+        auto bits = point["bitGroups"].toList();
+        if (grid.size() != 25 || grid[12].toMap()["value"].toInt() != 120
+            || grid[13].toMap()["valid"].toBool() || point["literalCode"] != "00111010"
+            || bits.size() < 4 || bits[1].toMap()["file"] != "210"
+            || bits[2].toMap()["file"] != "223" || bits[1].toMap()["bits"] != "00111"
+            || bits[2].toMap()["bits"] != "010" || controller.historyBins().size() != 11)
+            return 52;
+        controller.rowWindow(10);
+        while (controller.resolving())
+            if (!details.wait(3000))
+                return 53;
+        if (controller.point()["scan"].toList().size() != 4
+            || controller.point()["at"].toInt() != 11)
+            return 54;
+        controller.rowWindow(-1);
         controller.hit(false, 27, 7, 0);
         while (controller.resolving())
             if (!details.wait(3000))
                 return 43;
         if (controller.point()["at"].toInt() != 11)
             return 44;
+        auto mask = [&](int offset) {
+            auto *model = controller.input();
+            auto cells = model->index(offset / 8, 0).data(Qt::UserRole).toList();
+            return cells.value(offset % 8).toMap()["mask"].toInt();
+        };
+        auto link = controller.pngLink("249", 3);
+        if (link["bit"].toInt() != 3 || controller.point()["pinned"].toBool()
+            || !controller.detail().contains("End of block") || mask(249) != 0xf8 || mask(210)
+            || mask(223) || controller.breadcrumb().isEmpty())
+            return 56;
         controller.locate(int(Locate::Filtered), 7);
         while (controller.resolving())
             if (!details.wait(3000))
@@ -238,6 +265,9 @@ int main(int argc, char **argv)
         if (!click(last) || !controller.selectedId().isEmpty()
             || controller.point()["x"].toInt() != 65521 || !controller.point()["pinned"].toBool())
             return 50;
+        if (controller.chunks().size() != 1
+            || controller.chunks().front().toMap()["file"].toInt() != last - 8)
+            return 55;
         if (!click(last + 1) || !controller.detail().contains("Outside IDAT payload"))
             return 51;
     }

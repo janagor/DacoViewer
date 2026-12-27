@@ -128,7 +128,7 @@ void query(IO &io, PngQuery &q)
 {
     auto &p = q.pixel;
     io(q.generation, q.run, q.request, p.x, p.y, p.channel, p.byte, q.locate, q.at, q.left, q.top,
-       q.width, q.height, q.step, q.groupWidth, q.groupHeight);
+       q.width, q.height, q.step, q.groupWidth, q.groupHeight, q.scanFrom);
 }
 template <class IO>
 void pngReply(IO &io, PngReply &r)
@@ -171,11 +171,23 @@ void pngReply(IO &io, PngReply &r)
     auto span = [&](Range &v) { io(v.begin, v.end); };
     vector(r.fragments, 16, span);
     vector(r.intervals, 448, span);
-    vector(r.scan, 96, [&](ScanByte &v) { io(v.at, v.row, v.value, v.channel, v.byte, v.marker); });
+    vector(r.chunks, 16, span);
+    vector(r.scan, 96, [&](ScanByte &v) {
+        io(v.at, v.row, v.value, v.channel, v.byte, v.marker, v.pass, v.line);
+    });
     vector(r.tokens, 25, token);
     vector(r.blocks, 25, [&](Block &v) {
         io(v.number, v.bits.begin, v.bits.end, v.output.begin, v.output.end, v.type);
     });
+    for (auto &cell : r.neighborhood)
+        io(cell.sample, cell.rgba);
+    for (auto &channel : r.channels)
+        io(channel);
+    for (auto *field : { &r.header, &r.eob, &r.paddingBits }) {
+        io(field->begin);
+        io.string(field->bits, 48);
+        vector(field->fragments, 8, span);
+    }
     auto &t = r.tile;
     io(t.left, t.top, t.width, t.height, t.step);
     io.string(t.data, 512 * 512 * t.stride);

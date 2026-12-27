@@ -902,6 +902,9 @@ TEST_CASE("PNG worker messages keep query identity and physical range precision"
     CHECK(read == q);
     PngReply reply;
     reply.request = q.request;
+    reply.neighborhood[12] = { 0xabcd, 0xabcdef10 };
+    reply.channels[1] = 12345;
+    reply.eob = { q.at, "101", { { q.at, q.at + 3 } } };
     reply.fragments = { { q.at, q.at + 3 }, { q.at + 99, q.at + 103 } };
     protocol::Writer output;
     protocol::pngReply(output, reply);
@@ -910,6 +913,11 @@ TEST_CASE("PNG worker messages keep query identity and physical range precision"
     protocol::pngReply(packet, decoded);
     CHECK(packet.done());
     CHECK(decoded.request == q.request);
+    CHECK(decoded.neighborhood[12].sample == 0xabcd);
+    CHECK(decoded.channels[1] == 12345);
+    CHECK(decoded.eob.fragments == reply.eob.fragments);
+    CHECK(decoded.eob.begin == q.at);
+    CHECK(decoded.eob.bits == "101");
     CHECK(decoded.fragments == reply.fragments);
     output.bytes.pop_back();
     protocol::Reader truncated{ output.bytes };

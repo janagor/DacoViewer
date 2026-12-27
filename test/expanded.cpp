@@ -1229,8 +1229,10 @@ TEST_CASE("PNG Paeth sample and one token survive arbitrary IDAT cuts")
             CHECK(r.token.number == 12);
             CHECK(r.ribbon == "00111010");
             CHECK(r.widths[1].size() == 288);
-            if (s.chunks == s.zlib)
+            if (s.chunks == s.zlib) {
                 CHECK(r.fragments == std::vector<Range>{ { 1683, 1688 }, { 1784, 1787 } });
+                CHECK(r.chunks == std::vector<Range>{ { 202, 215 }, { 215, 228 } });
+            }
         }
         for (auto part : r.fragments) {
             q.locate = Locate::FileBit;
@@ -1391,6 +1393,14 @@ TEST_CASE("PNG overlap, replay, dynamic tables and damaged bytes")
     CHECK(r.fragments.size() == 3);
     CHECK(r.copied == Pixel{ 39, 3, 2 });
     CHECK(r.history.size() == 643);
+    q.scanFrom = 100;
+    auto page = explainPng(*image.pngData, q);
+    REQUIRE(page.scan.size() == 96);
+    CHECK(page.scan.front().at == 100);
+    CHECK(page.scan.back().at == 195);
+    CHECK(page.filtered == r.filtered);
+    CHECK(page.fragments == r.fragments);
+    q.scanFrom = UINT64_MAX;
     Memory dynamic(vectorBytes("trace.png"));
     auto large = analyze(dynamic);
     REQUIRE(large.pngData);
@@ -1553,6 +1563,10 @@ TEST_CASE("PNG final block includes padding across trace budgets")
             REQUIRE(answer.error.empty());
             REQUIRE(answer.blocks.size() == 1);
             CHECK(answer.blocks.front().bits == Range{ 16, 138 });
+            CHECK(answer.eob.begin == 131);
+            CHECK(answer.eob.bits == "0000000");
+            CHECK(answer.paddingBits.begin == 138);
+            CHECK(answer.paddingBits.bits.size() == 6);
             CHECK(answer.construction.find("131–138 EOB") != std::string::npos);
             CHECK(answer.construction.find("138–144 Padding") != std::string::npos);
             if (target == Locate::Block) {

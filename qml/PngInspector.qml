@@ -8,7 +8,11 @@ FocusScope {
     id: inspector
     objectName: "pngInspector"
     required property Session controller
-    required property Component wirePane
+    signal openFile(string offset, int groupIndex)
+    readonly property bool sample: !!p.pinned && !p.markerOnly && !p.blockOnly && !p.error
+    readonly property int planeHeight: Math.max(1, Math.floor((panes.height - (narrow ? 8 : 0)) / (narrow ? 2 : 1)) - 38)
+    property int alphabet: 1
+    readonly property var stages: ["Pixel", "Filter", "Row bytes", "LZ77", "Huffman / block", "IDAT"]
     readonly property var info: controller.png
     readonly property var p: controller.point
     readonly property bool narrow: width < 1000
@@ -17,7 +21,6 @@ FocusScope {
     readonly property var filters: ["None", "Sub", "Up", "Average", "Paeth"]
     readonly property bool candidate: info.filter >= 0
     property int stage: 0
-    property bool alternate: false
     property bool unsignedBytes: false
     property bool overlay: false
     property real scaleFactor: 0
@@ -28,10 +31,10 @@ FocusScope {
     readonly property var cursor: controller.sampleCursor
     property int frame: candidate ? 0 : 5
     readonly property int planeWidth: Math.floor((panes.width - (narrow ? 0 : 10)) / (narrow ? 1 : 2))
-    readonly property real fit: Math.min(planeWidth / info.width, (panes.height - 24) / info.height)
+    readonly property real fit: Math.min(planeWidth / info.width, (inspector.planeHeight) / info.height)
     readonly property real zoom: Math.max(0.000001, scaleFactor || fit)
     readonly property real ox: origin(planeWidth, info.width, cx)
-    readonly property real oy: origin(panes.height - 24, info.height, cy)
+    readonly property real oy: origin(inspector.planeHeight, info.height, cy)
     // Subsample only overviews. The controller splits larger requests into tiles.
     readonly property int step: zoom >= 1 ? 1 : Math.max(1, Math.floor(1 / zoom))
     function origin(extent: real, count: real, center: real): real {
@@ -40,11 +43,15 @@ FocusScope {
         return zoom === 1 ? Math.round(offset) : offset;
     }
     function refresh() {
-        if (planeWidth <= 0 || panes.height <= 24 || !info.width)
+        if (planeWidth <= 0 || !visible || planeHeight < 2 || !info.width)
             return;
-        controller.viewport(Math.max(0, Math.floor(-ox / zoom)), Math.max(0, Math.floor(-oy / zoom)), Math.ceil(planeWidth / zoom / step) + 1, Math.ceil((panes.height - 24) / zoom / step) + 1, step);
+        controller.viewport(Math.max(0, Math.floor(-ox / zoom)), Math.max(0, Math.floor(-oy / zoom)), Math.ceil(planeWidth / zoom / step) + 1, Math.ceil((inspector.planeHeight) / zoom / step) + 1, step);
     }
     onStageChanged: {
+        if (stage !== 2)
+            controller.rowWindow(-1);
+        if (stage !== 1)
+            estimate.checked = false;
         if (unit.currentIndex === 0)
             frame = candidate ? stage : 5 - stage;
     }
@@ -52,7 +59,17 @@ FocusScope {
     onOyChanged: repaint.restart()
     onPlaneWidthChanged: repaint.restart()
     onZoomChanged: repaint.restart()
-    onHeightChanged: repaint.restart()
+    onPlaneHeightChanged: repaint.restart()
+    onVisibleChanged: {
+        if (visible)
+            repaint.restart();
+        else {
+            play.stop();
+            details.checked = false;
+        }
+    }
+    onNarrowChanged: if (narrow)
+        details.checked = false
     Component.onCompleted: {
         repaint.restart();
         forceActiveFocus();
@@ -77,16 +94,18 @@ FocusScope {
         const x = Math.max(0, Math.min(info.width - 1, cursor.x + dx));
         const y = Math.max(0, Math.min(info.height - 1, cursor.y + dy));
         selectArea(x, y, 1, 1);
-        if (ox + x * zoom < 0 || oy + y * zoom < 0 || ox + (x + 1) * zoom > planeWidth || oy + (y + 1) * zoom > panes.height - 24)
+        if (ox + x * zoom < 0 || oy + y * zoom < 0 || ox + (x + 1) * zoom > planeWidth || oy + (y + 1) * zoom > inspector.planeHeight)
             center(x, y);
     }
     function jump(by: int, at: int) {
         controller.locate(by, at);
     }
     function back() {
+        play.stop();
+        stage = 0;
         const b = breadcrumb;
         if (b) {
-            select(b.x, b.y, b.c, b.b, 1, 1);
+            select(b.x, b.y, b.c, b.b, b.gw, b.gh);
             center(b.x, b.y);
         }
     }
@@ -96,8 +115,11 @@ FocusScope {
     Keys.onDownPressed: move(0, 1)
     Shortcut {
         sequence: "Escape"
+        enabled: inspector.visible
         onActivated: {
-            if (inspector.controller.hoverText)
+            if (details.checked)
+                details.checked = false;
+            else if (inspector.controller.hoverText)
                 inspector.controller.hover(-1, -1);
             else if (inspector.breadcrumb)
                 inspector.back();
@@ -110,7 +132,7 @@ FocusScope {
         function onRevealPixel(x: int, y: int) {
             // Only navigation emits this signal. Redrawing a manually panned
             // viewport must not snap it back to the pinned sample.
-            if (inspector.ox + x * inspector.zoom < 0 || inspector.oy + y * inspector.zoom < 0 || inspector.ox + (x + 1) * inspector.zoom > inspector.planeWidth || inspector.oy + (y + 1) * inspector.zoom > panes.height - 24) {
+            if (inspector.ox + x * inspector.zoom < 0 || inspector.oy + y * inspector.zoom < 0 || inspector.ox + (x + 1) * inspector.zoom > inspector.planeWidth || inspector.oy + (y + 1) * inspector.zoom > inspector.planeHeight) {
                 inspector.center(x, y);
                 inspector.refresh();
             }
@@ -135,114 +157,96 @@ FocusScope {
                 play.stop();
         }
     }
-    component Caption: Label {
-        color: inspector.muted
-        wrapMode: Text.Wrap
-        textFormat: Text.PlainText
-        font.pixelSize: 13
-    }
-    component Action: Button {
-        implicitWidth: Math.max(32, contentItem.implicitWidth + 18)
-        implicitHeight: 30
-        leftPadding: 8
-        rightPadding: 8
-        font.pixelSize: 13
-    }
-    component Plane: Column {
+    component Caption: PngLabel {}
+    component Action: PngButton {}
+    component Plane: Rectangle {
         id: plane
         required property bool heat
         width: inspector.planeWidth
-        height: panes.height
-        Caption {
-            height: 24
-            width: parent.width
-            text: plane.heat ? inspector.unsignedBytes ? "Residual · 0–255" : "Residual · − blue / 0 neutral / + amber" : inspector.overlay ? "Adam7 · pass 1–7" : "Reconstructed · RGBA"
+        height: inspector.planeHeight
+        color: "#182435"
+        clip: true
+        PngSurface {
+            smooth: false
+            objectName: plane.heat ? "pngHeat" : "pngRaster"
+            anchors.fill: parent
+            view: ({
+                    point: inspector.p,
+                    zoom: inspector.zoom,
+                    ox: inspector.ox,
+                    oy: inspector.oy,
+                    width: inspector.info.width,
+                    height: inspector.info.height,
+                    depth: inspector.info.depth,
+                    heat: plane.heat,
+                    overlay: inspector.overlay,
+                    raw: inspector.unsignedBytes,
+                    predictors: inspector.stage === 1,
+                    linked: inspector.stage === 3
+                })
         }
-        Rectangle {
-            width: plane.width
-            height: plane.height - 24
-            color: "#182435"
-            clip: true
-            PngSurface {
-                smooth: false
-                objectName: plane.heat ? "pngHeat" : "pngRaster"
-                anchors.fill: parent
-                view: ({
-                        point: inspector.p,
-                        zoom: inspector.zoom,
-                        ox: inspector.ox,
-                        oy: inspector.oy,
-                        width: inspector.info.width,
-                        height: inspector.info.height,
-                        depth: inspector.info.depth,
-                        heat: plane.heat,
-                        overlay: inspector.overlay,
-                        raw: inspector.unsignedBytes,
-                        linked: inspector.stage === 3
-                    })
+        MouseArea {
+            id: mouse
+            anchors.fill: parent
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            hoverEnabled: true
+            property int startX
+            property int startY
+            property real panX
+            property real panY
+            property bool pan
+            readonly property int sx: Math.floor((mouseX - inspector.ox) / inspector.zoom)
+            readonly property int sy: Math.floor((mouseY - inspector.oy) / inspector.zoom)
+            onPressed: event => {
+                startX = sx;
+                startY = sy;
+                pan = event.button === Qt.RightButton || (event.modifiers & Qt.ShiftModifier) !== 0;
+                panX = mouseX;
+                panY = mouseY;
             }
-            MouseArea {
-                id: mouse
-                anchors.fill: parent
-                acceptedButtons: Qt.LeftButton | Qt.RightButton
-                hoverEnabled: true
-                property int startX
-                property int startY
-                property real panX
-                property real panY
-                property bool pan
-                readonly property int sx: Math.floor((mouseX - inspector.ox) / inspector.zoom)
-                readonly property int sy: Math.floor((mouseY - inspector.oy) / inspector.zoom)
-                onPressed: event => {
-                    startX = sx;
-                    startY = sy;
-                    pan = event.button === Qt.RightButton || (event.modifiers & Qt.ShiftModifier) !== 0;
+            onPositionChanged: {
+                if (pressed && pan) {
+                    inspector.cx = Math.min(inspector.info.width, Math.max(0, inspector.cx + (panX - mouseX) / inspector.zoom));
+                    inspector.cy = Math.min(inspector.info.height, Math.max(0, inspector.cy + (panY - mouseY) / inspector.zoom));
                     panX = mouseX;
                     panY = mouseY;
-                }
-                onPositionChanged: {
-                    if (pressed && pan) {
-                        inspector.cx = Math.min(inspector.info.width, Math.max(0, inspector.cx + (panX - mouseX) / inspector.zoom));
-                        inspector.cy = Math.min(inspector.info.height, Math.max(0, inspector.cy + (panY - mouseY) / inspector.zoom));
-                        panX = mouseX;
-                        panY = mouseY;
-                    } else if (!pressed)
-                        preview.restart();
-                }
-                onExited: {
-                    preview.stop();
-                    inspector.controller.hover(-1, -1);
-                }
-                onReleased: {
-                    if (!pan && startX >= 0 && startY >= 0 && startX < inspector.info.width && startY < inspector.info.height && sx >= 0 && sy >= 0 && sx < inspector.info.width && sy < inspector.info.height)
-                        inspector.selectArea(Math.min(startX, sx), Math.min(startY, sy), Math.abs(sx - startX) + 1, Math.abs(sy - startY) + 1);
-                }
-                onWheel: wheel => {
-                    inspector.center(sx, sy);
-                    inspector.scaleFactor = Math.min(Math.max(128, inspector.fit * 8), Math.max(Math.min(inspector.fit, 1), inspector.zoom * (wheel.angleDelta.y > 0 ? 2 : 0.5)));
-                }
-                Timer {
-                    id: preview
-                    interval: 45
-                    onTriggered: inspector.controller.hover(mouse.sx, mouse.sy)
-                }
-                Rectangle {
-                    visible: mouse.pressed && !mouse.pan
-                    x: inspector.ox + Math.min(mouse.startX, mouse.sx) * inspector.zoom
-                    y: inspector.oy + Math.min(mouse.startY, mouse.sy) * inspector.zoom
-                    width: Math.min(64, Math.abs(mouse.startX - mouse.sx) + 1) * inspector.zoom
-                    height: Math.min(64, Math.abs(mouse.startY - mouse.sy) + 1) * inspector.zoom
-                    border.color: inspector.accent
-                    color: "#3376e5c4"
-                }
+                } else if (!pressed)
+                    preview.restart();
+            }
+            onExited: {
+                preview.stop();
+                inspector.controller.hover(-1, -1);
+            }
+            onReleased: {
+                if (!pan && startX >= 0 && startY >= 0 && startX < inspector.info.width && startY < inspector.info.height && sx >= 0 && sy >= 0 && sx < inspector.info.width && sy < inspector.info.height)
+                    inspector.selectArea(Math.min(startX, sx), Math.min(startY, sy), Math.abs(sx - startX) + 1, Math.abs(sy - startY) + 1);
+            }
+            onWheel: wheel => {
+                inspector.center(sx, sy);
+                inspector.scaleFactor = Math.min(Math.max(128, inspector.fit * 8), Math.max(Math.min(inspector.fit, 1), inspector.zoom * (wheel.angleDelta.y > 0 ? 2 : 0.5)));
+            }
+            Timer {
+                id: preview
+                interval: 45
+                onTriggered: inspector.controller.hover(mouse.sx, mouse.sy)
+            }
+            Rectangle {
+                visible: mouse.pressed && !mouse.pan
+                x: inspector.ox + Math.min(mouse.startX, mouse.sx) * inspector.zoom
+                y: inspector.oy + Math.min(mouse.startY, mouse.sy) * inspector.zoom
+                width: Math.min(64, Math.abs(mouse.startX - mouse.sx) + 1) * inspector.zoom
+                height: Math.min(64, Math.abs(mouse.startY - mouse.sy) + 1) * inspector.zoom
+                border.color: inspector.accent
+                color: "#3376e5c4"
             }
         }
     }
     ColumnLayout {
         anchors.fill: parent
-        spacing: 6
-        GridLayout {
-            columns: inspector.narrow ? 6 : 12
+        spacing: 4
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 4
             Action {
                 text: "Inspect file"
                 highlighted: !inspector.candidate && !estimate.checked
@@ -271,12 +275,15 @@ FocusScope {
             Action {
                 id: estimate
                 checkable: true
+                objectName: "pngAdaptive"
                 text: "Adaptive estimate"
-                onClicked: inspector.stage = 1
+                onClicked: {
+                    play.stop();
+                    inspector.stage = 1;
+                }
             }
             Item {
                 Layout.fillWidth: true
-                visible: !inspector.narrow
             }
             Action {
                 text: "Fit"
@@ -299,157 +306,186 @@ FocusScope {
                 }
             }
             Action {
-                visible: inspector.narrow
-                text: inspector.alternate ? "Raster" : "Residuals"
-                onClicked: inspector.alternate = !inspector.alternate
-            }
-            Action {
                 visible: inspector.info.adam === true
                 text: "Adam7"
                 checkable: true
                 onToggled: inspector.overlay = checked
             }
-            Action {
-                text: "Unsigned"
-                checkable: true
-                onToggled: inspector.unsignedBytes = checked
-            }
-        }
-        Caption {
-            Layout.fillWidth: true
-            text: inspector.candidate ? inspector.info.comparison || "" : inspector.controller.browser ? "Inspect file · filter encoding is available in the native viewer" : "Original PNG · choose a fixed filter to generate and verify a separate PNG"
         }
         GridLayout {
-            columns: inspector.narrow ? 1 : 2
             Layout.fillWidth: true
-            Layout.fillHeight: true
-            Row {
-                id: panes
-                spacing: 10
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                Layout.minimumHeight: 110
-                Layout.preferredHeight: 300
-                onHeightChanged: repaint.restart()
-                Plane {
-                    heat: false
-                    visible: !inspector.narrow || !inspector.alternate
-                }
-                Plane {
-                    heat: true
-                    visible: !inspector.narrow || inspector.alternate
-                }
-            }
-            ScrollView {
-                Layout.preferredWidth: inspector.narrow ? inspector.width : 340
-                Layout.fillHeight: !inspector.narrow
-                Layout.preferredHeight: inspector.narrow ? 136 : 230
-                contentWidth: availableWidth
-                clip: true
-                Column {
-                    width: parent.width
-                    spacing: 4
-                    Row {
-                        spacing: 6
-                        Image {
-                            width: 78
-                            height: 46
-                            source: inspector.controller.thumbnail
-                            smooth: false
-                            fillMode: Image.PreserveAspectFit
-                            MouseArea {
-                                anchors.fill: parent
-                                onPressed: event => {
-                                    const u = (event.x - (width - parent.paintedWidth) / 2) / parent.paintedWidth;
-                                    const v = (event.y - (height - parent.paintedHeight) / 2) / parent.paintedHeight;
-                                    if (u >= 0 && u < 1 && v >= 0 && v < 1)
-                                        inspector.center(u * inspector.info.width, v * inspector.info.height);
-                                }
-                            }
-                        }
-                        ComboBox {
-                            implicitWidth: 96
-                            implicitHeight: 32
-                            model: inspector.info.channels || []
-                            objectName: "pngChannel"
-                            enabled: inspector.cursor.editable
-                            currentIndex: inspector.cursor.channel
-                            onActivated: index => inspector.select(inspector.cursor.x, inspector.cursor.y, index, inspector.cursor.byte, inspector.cursor.gw, inspector.cursor.gh)
-                        }
-                        ComboBox {
-                            visible: inspector.info.depth === 16
-                            model: ["High", "Low"]
-                            implicitWidth: 95
-                            implicitHeight: 32
-                            objectName: "pngByte"
-                            enabled: inspector.cursor.editable
-                            currentIndex: inspector.cursor.byte
-                            onActivated: index => inspector.select(inspector.cursor.x, inspector.cursor.y, inspector.cursor.channel, index, inspector.cursor.gw, inspector.cursor.gh)
-                        }
-                    }
-                    Caption {
-                        color: inspector.accent
-                        width: parent.width
-                        text: inspector.p.error || (inspector.p.blockOnly ? inspector.p.operation : !inspector.p.pinned ? "Click to pin a sample · drag a group up to 64 × 64" : inspector.p.markerOnly ? inspector.p.rowDescription : inspector.p.pixel + " · display #" + inspector.p.rgba)
-                    }
-                    Caption {
-                        width: parent.width
-                        text: inspector.p.blockOnly ? "This block has no output instruction or pixel." : inspector.p.markerOnly ? "The filter applies to the whole pass row." : inspector.p.pinned && !inspector.p.error ? (inspector.p.colors ? inspector.p.colors + "\n" : "") + inspector.p.geometry : "Wheel to zoom · Shift-drag to pan · arrows move one pixel"
-                    }
-                    Caption {
-                        width: parent.width
-                        visible: !!inspector.p.pinned && !inspector.p.error && !inspector.p.blockOnly && !inspector.p.markerOnly
-                        text: (inspector.p.filterName || "") + " · " + (inspector.p.formula || "")
-                    }
-                    Caption {
-                        visible: estimate.checked && !inspector.p.blockOnly
-                        width: parent.width
-                        text: "Estimate for this row · Σ |signed residual|\n" + (inspector.p.scores || "") + "\nA lower score may produce a larger file."
-                    }
-                    Action {
-                        visible: !!inspector.breadcrumb
-                        text: "↩ Pixel (" + (inspector.breadcrumb?.x ?? "") + ", " + (inspector.breadcrumb?.y ?? "") + ")"
-                        onClicked: inspector.back()
-                    }
-                }
-            }
-        }
-        Caption {
-            objectName: "pngDependency"
-            Layout.fillWidth: true
-            readonly property bool markerSource: !!inspector.p.pinned && !!inspector.p.copyMarker
-            color: markerSource ? "#ffbc66" : inspector.muted
-            text: inspector.controller.resolving ? "Resolving selection or replaying IDAT…" : inspector.controller.hoverText || (markerSource ? "Copy source · filter marker @ " + (inspector.p.at - inspector.p.distance) + " → inflated byte " + inspector.p.at + " · Follow marker in LZ77" : "Solid outline · selection     Dashed · predictor inputs     Arrow · copied byte     Esc · clear")
-            maximumLineCount: 1
-            elide: Text.ElideRight
-        }
-        RowLayout {
-            Layout.fillWidth: true
+            columns: inspector.narrow ? 3 : 6
+            columnSpacing: 4
+            rowSpacing: 2
             Repeater {
-                model: ["Pixel", "Filter", "Row bytes", "LZ77", "Huffman / block", "IDAT"]
+                model: inspector.stages
                 delegate: Action {
+                    id: stageButton
                     required property int index
                     required property string modelData
                     Layout.fillWidth: true
-                    text: modelData
+                    Layout.preferredWidth: 140
+                    objectName: "pngStage" + index
                     highlighted: inspector.stage === index
+                    text: (index + 1) + "   " + modelData + (index < 5 ? "   →" : "")
+                    font.bold: highlighted
                     onClicked: {
                         play.stop();
                         inspector.stage = index;
+                        inspector.forceActiveFocus();
+                    }
+                    Rectangle {
+                        anchors.bottom: parent.bottom
+                        width: parent.width
+                        height: 3
+                        color: inspector.accent
+                        visible: stageButton.highlighted
                     }
                 }
+            }
+        }
+        Item {
+            id: panes
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.minimumHeight: 120
+            Layout.preferredHeight: 400
+            Plane {
+                heat: false
+            }
+            RowLayout {
+                y: inspector.planeHeight + 3
+                width: inspector.planeWidth
+                height: 32
+                Caption {
+                    text: "Reconstructed"
+                    visible: inspector.planeWidth >= 540 && inspector.sample
+                    font.bold: true
+                }
+                Image {
+                    Layout.preferredWidth: 56
+                    Layout.preferredHeight: 32
+                    source: inspector.controller.thumbnail
+                    smooth: false
+                    fillMode: Image.PreserveAspectFit
+                    MouseArea {
+                        anchors.fill: parent
+                        onPressed: event => {
+                            const u = (event.x - (width - parent.paintedWidth) / 2) / parent.paintedWidth;
+                            const v = (event.y - (height - parent.paintedHeight) / 2) / parent.paintedHeight;
+                            if (u >= 0 && u < 1 && v >= 0 && v < 1)
+                                inspector.center(u * inspector.info.width, v * inspector.info.height);
+                        }
+                    }
+                }
+                Caption {
+                    Layout.fillWidth: true
+                    color: inspector.accent
+                    text: inspector.p.markerOnly ? "Scanline " + inspector.p.row : inspector.sample ? "(" + inspector.p.x + ", " + inspector.p.y + ")" : "Reconstructed"
+                    elide: Text.ElideRight
+                    maximumLineCount: 1
+                }
+                ComboBox {
+                    implicitWidth: 96
+                    implicitHeight: 32
+                    model: inspector.info.channels || []
+                    objectName: "pngChannel"
+                    enabled: inspector.cursor.editable
+                    currentIndex: inspector.cursor.channel
+                    onActivated: index => inspector.select(inspector.cursor.x, inspector.cursor.y, index, inspector.cursor.byte, inspector.cursor.gw, inspector.cursor.gh)
+                }
+                ComboBox {
+                    visible: inspector.info.depth === 16
+                    model: ["High", "Low"]
+                    implicitWidth: 95
+                    implicitHeight: 32
+                    objectName: "pngByte"
+                    enabled: inspector.cursor.editable
+                    currentIndex: inspector.cursor.byte
+                    onActivated: index => inspector.select(inspector.cursor.x, inspector.cursor.y, inspector.cursor.channel, index, inspector.cursor.gw, inspector.cursor.gh)
+                }
+            }
+            Rectangle {
+                x: inspector.narrow ? 0 : inspector.planeWidth + 10
+                y: inspector.narrow ? inspector.planeHeight + 46 : 0
+                width: inspector.planeWidth
+                height: inspector.planeHeight + 38
+                color: "#162233"
+                clip: true
+                Loader {
+                    objectName: "pngStageLoader"
+                    anchors.fill: parent
+                    active: inspector.visible
+                    sourceComponent: {
+                        if (inspector.stage === 1)
+                            return heatStage;
+                        if (!inspector.p.pinned || inspector.p.error || (inspector.p.blockOnly && inspector.stage < 4) || (inspector.p.markerOnly && inspector.stage === 0))
+                            return prompt;
+                        return [pixelStage, heatStage, rowStage, lzStage, codeStage, fileStage][inspector.stage];
+                    }
+                }
+            }
+        }
+        Item {
+            Layout.preferredHeight: 66
+            Layout.fillWidth: true
+            Loader {
+                anchors.fill: parent
+                active: inspector.stage === 1 && inspector.sample && inspector.visible
+                sourceComponent: filterStage
+            }
+            Column {
+                anchors.verticalCenter: parent.verticalCenter
+                width: parent.width
+                spacing: 4
+                visible: inspector.stage !== 1 || !inspector.sample
+                Caption {
+                    objectName: inspector.p.markerOnly && inspector.stage <= 1 ? "pngMarkerSummary" : "pngSummary"
+                    width: parent.width
+                    color: inspector.accent
+                    font.bold: true
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                    text: inspector.summary()
+                }
+                Caption {
+                    width: parent.width
+                    maximumLineCount: 1
+                    elide: Text.ElideRight
+                    text: inspector.candidate ? inspector.info.comparison || "" : inspector.info.distribution || ""
+                }
+            }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            Action {
+                id: details
+                objectName: "pngDetails"
+                checkable: true
+                text: (checked ? "▾" : "▸") + " Technical details"
+            }
+            Caption {
+                objectName: "pngDependency"
+                Layout.fillWidth: true
+                maximumLineCount: 1
+                elide: Text.ElideRight
+                text: inspector.controller.resolving ? "Resolving selection…" : inspector.controller.hoverText || inspector.explanation()
+            }
+            Action {
+                objectName: "pngReturn"
+                text: inspector.breadcrumb ? "↩ Pixel (" + inspector.breadcrumb.x + ", " + inspector.breadcrumb.y + ")" : "↩ Pixel"
+                enabled: inspector.stage !== 0 || !!inspector.breadcrumb
+                onClicked: inspector.back()
             }
         }
         Loader {
             Layout.fillWidth: true
-            Layout.preferredHeight: inspector.height > 660 && !inspector.narrow ? 172 : 116
-            clip: true
-            sourceComponent: {
-                if ((inspector.stage !== 5 && !inspector.p.pinned) || (inspector.stage < 4 && inspector.p.blockOnly))
-                    return pixelStage;
-                if (inspector.p.markerOnly && inspector.stage < 2)
-                    return markerStage;
-                return [pixelStage, filterStage, rowStage, lzStage, codeStage, fileStage][inspector.stage];
+            Layout.preferredHeight: active ? Math.min(196, inspector.height * (inspector.narrow ? 0.16 : 0.26)) : 0
+            active: details.checked
+            sourceComponent: PngDetails {
+                controller: inspector.controller
+                stage: inspector.stage
+                alphabet: inspector.alphabet
             }
         }
         RowLayout {
@@ -501,7 +537,7 @@ FocusScope {
                 to: Math.max(0, ([6, inspector.info.width * inspector.info.height, inspector.info.rows, inspector.info.tokens, inspector.info.blocks][unit.currentIndex] || 1) - 1)
                 stepSize: 1
                 snapMode: Slider.SnapAlways
-                value: inspector.frame
+                value: Math.min(to, inspector.frame)
                 onMoved: {
                     play.stop();
                     inspector.advance(Math.round(value));
@@ -521,11 +557,115 @@ FocusScope {
         }
         Caption {
             Layout.fillWidth: true
-            text: (inspector.candidate ? "Encode → bits" : "Decode → samples") + " · explanatory playback · " + (inspector.info.stats || "")
+            text: (unit.currentIndex === 0 ? inspector.candidate ? "Pixel → IDAT" : "IDAT → Pixel" : unit.currentText + " → next") + "     " + (inspector.info.stats || "")
+            font.pixelSize: inspector.narrow ? 12 : 13
         }
+    }
+    function summary(): string {
+        if (p.error)
+            return p.error;
+        if (!p.pinned)
+            return "Click the image to pin a sample · drag to select up to 64 × 64 pixels";
+        if (p.blockOnly)
+            return p.operation;
+        if (p.markerOnly && stage <= 1)
+            return p.rowDescription;
+        if (stage === 0)
+            return "Stored " + p.pixel + "   ·   Display RGBA #" + p.rgba + (p.colors ? "   ·   " + p.colors : "");
+        if (stage === 2)
+            return "Inflated @ " + p.at + "   ·   " + (p.packed || p.rowDescription || p.pixel) + "   ·   " + p.intervals;
+        if (stage === 3)
+            return p.operation + "   ·   " + (p.copy || "");
+        if (stage === 4)
+            return p.blockType + "   ·   " + (p.path || p.operation);
+        return p.logical || "Mapping unavailable";
+    }
+    function explanation(): string {
+        if (!p.pinned)
+            return "Wheel to zoom · Shift-drag to pan · arrows move one pixel";
+        if (p.blockOnly)
+            return "This block has no output instruction or pixel.";
+        if (p.markerOnly && stage < 2)
+            return "The filter applies to this pass row. A marker has no sample or color.";
+        if (stage === 1)
+            return "Predict " + p.prediction + " · residual " + (p.signedByte > 0 ? "+" : "") + p.signedByte + " · " + p.formula;
+        if (stage === 3 && p.copyMarker)
+            return "Copy source · filter marker @ " + (p.at - p.distance) + " → " + p.at;
+        return ["Select a neighbor to move the center.", "", "Solid · selected bytes    Outline · same instruction", "Green · pixels produced by this instruction", "Highlighted path · selected instruction", "Open a fragment to reveal its file bits."][stage];
+    }
+    Component {
+        id: prompt
         Caption {
-            Layout.fillWidth: true
-            text: inspector.info.distribution || ""
+            padding: 18
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            font.pixelSize: 16
+            text: inspector.p.error || (inspector.p.markerOnly ? inspector.p.rowDescription : inspector.p.blockOnly ? "This block has no output." : "Click the image to inspect a pixel.")
+        }
+    }
+    Component {
+        id: pixelStage
+        PngPixel {
+            controller: inspector.controller
+        }
+    }
+    Component {
+        id: heatStage
+        Item {
+            Plane {
+                heat: true
+            }
+            RowLayout {
+                width: parent.width
+                height: 36
+                y: inspector.planeHeight
+                Caption {
+                    Layout.fillWidth: true
+                    font.pixelSize: 12
+                    text: estimate.checked && inspector.p.pinned && !inspector.p.blockOnly ? "Σ |signed| · " + inspector.p.scores + "   ·   Estimate only" : inspector.unsignedBytes ? "Residual bytes · 0–255" : "Residual · − blue / 0 neutral / + amber"
+                }
+                Action {
+                    text: "Unsigned"
+                    checkable: true
+                    checked: inspector.unsignedBytes
+                    onToggled: inspector.unsignedBytes = checked
+                }
+            }
+        }
+    }
+    Component {
+        id: rowStage
+        PngRows {
+            controller: inspector.controller
+            onBrowsing: play.stop()
+        }
+    }
+    Component {
+        id: lzStage
+        PngLz {
+            controller: inspector.controller
+            interval: play.interval
+            playing: play.running
+            onBrowsing: play.stop()
+        }
+    }
+    Component {
+        id: codeStage
+        PngTree {
+            controller: inspector.controller
+            interval: play.interval
+            playing: play.running
+            onBrowsing: play.stop()
+            onAlphabetChanged: inspector.alphabet = alphabet
+            Component.onCompleted: inspector.alphabet = alphabet
+        }
+    }
+    Component {
+        id: fileStage
+        PngBits {
+            controller: inspector.controller
+            onOpenFile: (offset, groupIndex) => inspector.openFile(offset, groupIndex)
+            onBrowsing: play.stop()
         }
     }
     ProgressBar {
@@ -557,56 +697,10 @@ FocusScope {
             stage = candidate ? i : 5 - i;
         } else if (unit.currentIndex === 1) {
             controller.locate(7, i);
-            stage = 0;
         } else {
             controller.locate(unit.currentIndex - 1, unit.currentIndex === 2 ? i : i + 1);
-            stage = unit.currentIndex;
         }
         advancing = false;
-    }
-    Component {
-        id: markerStage
-        Column {
-            objectName: "pngMarkerStage"
-            spacing: 8
-            Caption {
-                objectName: "pngMarkerSummary"
-                width: parent.width
-                color: inspector.accent
-                text: inspector.p.rowDescription || ""
-            }
-            Caption {
-                width: parent.width
-                text: "The filter marker selects the predictor for the following bytes in this scanline. It has no sample value or color."
-            }
-            Caption {
-                width: parent.width
-                text: "Inflated interval including the marker · " + (inspector.p.intervals || "")
-            }
-        }
-    }
-    Component {
-        id: pixelStage
-        Column {
-            spacing: 8
-            Caption {
-                width: parent.width
-                color: inspector.accent
-                text: inspector.p.blockOnly ? "No pixel output in this block." : inspector.p.pinned ? inspector.p.error || "Stored sample " + inspector.p.pixel + " · displayed RGBA #" + inspector.p.rgba : "Choose a pixel to trace its dependencies."
-            }
-            Caption {
-                width: parent.width
-                text: inspector.p.pinned ? (inspector.p.geometry || "") : "The two images use the same coordinates and zoom."
-            }
-            Caption {
-                width: parent.width
-                text: inspector.p.pinned ? (inspector.p.colors || "") : ""
-            }
-            Caption {
-                width: parent.width
-                text: inspector.info.adam && inspector.p.dx ? "Adam7 steps " + inspector.p.dx + " × " + inspector.p.dy + " · predictors stay in this pass." : ""
-            }
-        }
     }
     Component {
         id: filterStage
@@ -634,281 +728,15 @@ FocusScope {
                 Layout.fillWidth: true
                 Caption {
                     Layout.fillWidth: true
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
                     text: (inspector.p.filterName || "") + " · " + (["predict zero", "use left", "use above", "floor((left + above) / 2)", "p = left + above − corner = " + (inspector.p.left + inspector.p.above - inspector.p.corner) + ". Nearest wins. Ties prefer left, above, then corner."][inspector.p.filter] || "")
-                }
-                Caption {
-                    Layout.fillWidth: true
-                    text: (inspector.p.formula || "") + " · Missing inputs are zero."
                 }
                 Action {
                     objectName: "pngFilterByte"
                     text: "Filter byte @ " + (inspector.p.marker ?? "")
                     onClicked: inspector.jump(4, inspector.p.marker)
                 }
-            }
-        }
-    }
-    Component {
-        id: rowStage
-        ColumnLayout {
-            Caption {
-                Layout.fillWidth: true
-                maximumLineCount: 2
-                elide: Text.ElideRight
-                text: "Inflated · F = filter byte · solid = selected · outline = same instruction · " + (inspector.p.intervals || "")
-            }
-            ListView {
-                id: rowBytes
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                orientation: ListView.Horizontal
-                model: inspector.p.scan || []
-                clip: true
-                onModelChanged: Qt.callLater(function () {
-                    if (rowBytes.count)
-                        rowBytes.positionViewAtIndex(Math.min(32, inspector.p.at || 0), ListView.Center);
-                })
-                ScrollBar.horizontal: ScrollBar {}
-                delegate: Rectangle {
-                    id: cell
-                    required property var modelData
-                    width: 68
-                    height: 66
-                    color: modelData.selected ? "#20584f" : modelData.row % 2 ? "#233953" : "#1c2a3d"
-                    border.color: modelData.produced ? inspector.accent : "transparent"
-                    Caption {
-                        anchors.centerIn: parent
-                        horizontalAlignment: Text.AlignHCenter
-                        color: cell.modelData.marker ? "#ffbc66" : "white"
-                        text: cell.modelData.at + "\n" + cell.modelData.name + "\n" + cell.modelData.hex
-                    }
-                    TapHandler {
-                        onTapped: inspector.jump(4, cell.modelData.at)
-                    }
-                }
-            }
-        }
-    }
-    component Strip: ListView {
-        id: strip
-        required property int kind
-        orientation: ListView.Horizontal
-        spacing: 4
-        clip: true
-        Layout.fillWidth: true
-        Layout.preferredHeight: 35
-        model: (kind === 2 ? inspector.p.tokens : inspector.p.blocks) || []
-        readonly property int current: kind === 2 ? inspector.p.token || 0 : inspector.p.block || 0
-        onModelChanged: Qt.callLater(function () {
-            if (strip.count)
-                strip.positionViewAtIndex(strip.current - strip.model[0].n, ListView.Center);
-        })
-        ScrollBar.horizontal: ScrollBar {}
-        delegate: Action {
-            required property var modelData
-            text: modelData.label
-            highlighted: modelData.n === strip.current
-            onClicked: inspector.jump(strip.kind, modelData.n)
-        }
-    }
-    Component {
-        id: lzStage
-        ColumnLayout {
-            Caption {
-                Layout.fillWidth: true
-                text: (inspector.p.operation || "") + " · " + (inspector.p.copy || "") + " · cursor " + (inspector.p.at ?? "")
-            }
-            Strip {
-                kind: 2
-            }
-            RowLayout {
-                Action {
-                    visible: !!inspector.p.distance
-                    text: inspector.p.copyMarker ? "Follow marker" : "Follow source"
-                    onClicked: inspector.jump(4, inspector.p.at - inspector.p.distance)
-                }
-                Action {
-                    visible: !!inspector.p.distance
-                    text: copy.running ? "Pause copy" : "Animate copy"
-                    onClicked: {
-                        if (copy.running)
-                            copy.stop();
-                        else {
-                            copy.startAt = inspector.p.begin;
-                            copy.length = inspector.p.length;
-                            copy.i = 0;
-                            copy.start();
-                        }
-                    }
-                }
-                Connections {
-                    target: inspector.controller
-                    function onPinned() {
-                        if (!copy.stepping)
-                            copy.stop();
-                    }
-                }
-                Timer {
-                    id: copy
-                    property int i
-                    property int startAt
-                    property int length
-                    interval: play.interval
-                    repeat: true
-                    property bool stepping: false
-                    onTriggered: {
-                        if (inspector.controller.resolving)
-                            return;
-                        if (i >= length || inspector.p.begin !== startAt) {
-                            stop();
-                            return;
-                        }
-                        stepping = true;
-                        inspector.jump(4, startAt + i++);
-                        stepping = false;
-                    }
-                }
-                Caption {
-                    text: "History · last " + (inspector.p.history || 0) + " B"
-                }
-                ListView {
-                    id: history
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 37
-                    orientation: ListView.Horizontal
-                    clip: true
-                    model: inspector.p.history || 0
-                    onCountChanged: positionViewAtEnd()
-                    ScrollBar.horizontal: ScrollBar {}
-                    delegate: Action {
-                        required property int index
-                        readonly property int at: inspector.p.at - history.count + index
-                        highlighted: at === inspector.p.at - inspector.p.distance
-                        text: at >= 0 ? inspector.controller.history(index) : ""
-                        onClicked: inspector.jump(4, at)
-                    }
-                }
-            }
-        }
-    }
-    Component {
-        id: codeStage
-        ColumnLayout {
-            id: book
-            property string prefix: ""
-            readonly property var entries: inspector.p.block ? inspector.controller.codes(alphabet.currentIndex, search.text) : []
-            readonly property string selectedCode: alphabet.currentIndex === 1 ? inspector.p.literalCode || "" : alphabet.currentIndex === 2 ? inspector.p.distanceCode || "" : ""
-            function descendants(start: string): list<string> {
-                return entries.filter(function (row) {
-                    return row.split(" · ")[1].startsWith(start);
-                });
-            }
-            onEntriesChanged: prefix = ""
-            Strip {
-                objectName: "pngBlockStrip"
-                kind: 3
-            }
-            RowLayout {
-                Action {
-                    id: tree
-                    checkable: true
-                    checked: true
-                    text: "Code tree"
-                    onToggled: book.prefix = ""
-                }
-                ComboBox {
-                    id: alphabet
-                    implicitHeight: 30
-                    implicitWidth: 184
-                    model: ["Code lengths", "Literal / length", "Distance"]
-                    currentIndex: 1
-                }
-                TextField {
-                    id: search
-                    implicitHeight: 30
-                    placeholderText: "Find code or symbol"
-                    Layout.fillWidth: true
-                }
-                Action {
-                    visible: tree.checked && !!book.entries.length
-                    text: "↑"
-                    enabled: !!book.prefix
-                    onClicked: book.prefix = book.prefix.slice(0, -1)
-                }
-                Repeater {
-                    model: tree.checked && book.entries.length ? 2 : 0
-                    delegate: Action {
-                        required property int index
-                        readonly property string child: book.prefix + index
-                        readonly property int leaves: book.descendants(child).length
-                        enabled: leaves > 0
-                        highlighted: book.selectedCode.startsWith(child)
-                        text: index + " (" + leaves + ")"
-                        onClicked: book.prefix = child
-                    }
-                }
-                Action {
-                    id: construction
-                    checkable: true
-                    text: "Construction"
-                }
-            }
-            RowLayout {
-                ScrollView {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    contentWidth: availableWidth
-                    clip: true
-                    Caption {
-                        width: parent.width
-                        text: construction.checked ? inspector.p.construction || "" : tree.checked ? (book.prefix ? "Prefix " + book.prefix + "\n" : "") + (inspector.p.path || "") : ""
-                    }
-                }
-                ListView {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    clip: true
-                    model: book.descendants(book.prefix)
-                    ScrollBar.vertical: ScrollBar {}
-                    delegate: Caption {
-                        required property string modelData
-                        text: modelData
-                        color: modelData.endsWith(" · " + book.selectedCode) ? inspector.accent : inspector.muted
-                    }
-                }
-            }
-        }
-    }
-    Component {
-        id: fileStage
-        RowLayout {
-            ColumnLayout {
-                Layout.preferredWidth: 320
-                Layout.maximumWidth: 320
-                Caption {
-                    Layout.fillWidth: true
-                    text: inspector.p.pinned ? inspector.p.logical || inspector.p.error || "No direct link" : inspector.controller.detail
-                }
-                Caption {
-                    text: "Transmitted order · file byte.bit (LSB = 0)"
-                }
-                ListView {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    clip: true
-                    model: inspector.p.pinned ? inspector.p.parts || [] : []
-                    delegate: Action {
-                        required property var modelData
-                        text: modelData.text
-                        onClicked: inspector.controller.seek(String(Math.floor(modelData.at / 8)))
-                    }
-                }
-            }
-            Loader {
-                Layout.fillHeight: true
-                Layout.fillWidth: true
-                Layout.minimumWidth: 200
-                sourceComponent: inspector.wirePane
             }
         }
     }

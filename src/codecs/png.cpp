@@ -234,6 +234,26 @@ void describeToken(const PngData &d, const PngTrace &trace, PngReply &r)
         if (trace.blocks[i].bits.length())
             r.blocks.push_back(trace.blocks[i]);
     }
+    // A block can span millions of bits. Read only the header, selected
+    // instruction, end code and final alignment, in transmission order.
+    auto readBits = [&](Range bits, std::vector<Range> &fragments, std::string &text,
+                        std::vector<Range> *chunks = nullptr) {
+        fragments = d.fragments(bits, chunks);
+        for (auto part : fragments)
+            for (auto bit = part.begin; bit < part.end; ++bit)
+                text += char('0' + ((octet(d.wire, bit / 8) >> (bit % 8)) & 1));
+    };
+    auto field = [&](BitField &f, Offset start, Offset end) {
+        f.begin = start;
+        if (start < end && end - start <= 48)
+            readBits({ start, end }, f.fragments, f.bits);
+    };
+    auto start = block->bits.begin, end = block->bits.end;
+    field(r.header, start, block->type ? start + 3 : ((start + 10) / 8) * 8 + 32);
+    if (r.widths[1].size() > 256)
+        field(r.eob, end - r.widths[1][256], end);
+    if (block->number == d.summary.blocks)
+        field(r.paddingBits, end, (d.summary.zlib - 4) * 8);
     if (!t.number)
         return;
     index = size_t(t.number - trace.tokens.front().number);
@@ -244,10 +264,7 @@ void describeToken(const PngData &d, const PngTrace &trace, PngReply &r)
         bits.begin += 8 * (r.filtered - t.output.begin);
         bits.end = bits.begin + 8;
     }
-    r.fragments = d.fragments(bits);
-    for (auto part : r.fragments)
-        for (auto bit = part.begin; bit < part.end; ++bit)
-            r.ribbon += char('0' + ((octet(d.wire, bit / 8) >> (bit % 8)) & 1));
+    readBits(bits, r.fragments, r.ribbon, &r.chunks);
     if (t.distance) {
         auto at = r.filtered - t.distance;
         r.copied = d.reverse(at);
@@ -429,12 +446,25 @@ PngReply explainPng(PngData &d, const PngQuery &q, StopToken stop)
         }
     }
     r.adaptive = unsigned(std::ranges::min_element(r.scores) - r.scores.begin());
-    auto first = at > 32 ? at - 32 : 0;
+    if (!r.isMarker) {
+        for (unsigned i = 0; i < r.neighborhood.size(); ++i) {
+            Pixel cell{ px.x + i % 5 - 2, px.y + i / 5 - 2, px.channel };
+            if (cell.x < layout.width_ && cell.y < layout.height_) {
+                auto &n = r.neighborhood[i];
+                n.rgba = rgba(d, cell, n.sample);
+            }
+        }
+        for (unsigned c = 0; c < s.channels; ++c)
+            r.channels[c] =
+                    sample(d.raster, px.y * d.header.row_bytes_, px.x * s.channels + c, s.depth);
+    }
+    auto first = q.scanFrom < s.filtered ? q.scanFrom : at > 32 ? at - 32 : 0;
     for (Offset i = first; i < std::min(s.filtered, first + 96); ++i) {
         auto &g = d.scan(i);
         auto coord = d.reverse(i);
         r.scan.push_back({ i, g.row + (i - g.start) / g.stride, d.residual(i), coord.channel,
-                           coord.byte, (i - g.start) % g.stride == 0 });
+                           coord.byte, (i - g.start) % g.stride == 0, g.id,
+                           unsigned((i - g.start) / g.stride) });
     }
     if (r.isMarker)
         r.intervals.push_back({ r.marker, r.marker + p.stride });

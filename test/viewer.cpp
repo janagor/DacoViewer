@@ -1,5 +1,6 @@
 #include "controller.h"
 #include <QFile>
+#include <QMouseEvent>
 #include <QQuickWindow>
 #include <QQuickItem>
 #include <QTemporaryDir>
@@ -205,7 +206,143 @@ int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
     controller.pin(1, 1);
     if (timer->property("running").toBool() || !resolve())
         return 32;
+    auto *quick = qobject_cast<QQuickWindow *>(&window);
     auto selected = controller.point();
+    auto *raster = panel->findChild<QQuickItem *>("pngRaster");
+    auto click = [&](QQuickItem *item) {
+        if (!item || !item->isVisible())
+            return false;
+        auto at = item->mapToScene(item->boundingRect().center());
+        for (auto type : { QEvent::MouseButtonPress, QEvent::MouseButtonRelease }) {
+            QMouseEvent event(type, at, quick->mapToGlobal(at.toPoint()), Qt::LeftButton,
+                              type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton,
+                              Qt::NoModifier);
+            QCoreApplication::sendEvent(quick, &event);
+        }
+        return resolve();
+    };
+    std::function<QQuickItem *(QQuickItem *, QString)> find = [&](QQuickItem *parent,
+                                                                  QString name) -> QQuickItem * {
+        if (parent->objectName() == name)
+            return parent;
+        for (auto *child : parent->childItems())
+            if (auto *result = find(child, name))
+                return result;
+        return nullptr;
+    };
+    if (!raster || !untilRendered([&] { return panel->findChild<QQuickItem *>("pngPixel"); })
+        || panel->findChild<QQuickItem *>("pngHeat")
+        || !click(find(quick->contentItem(), "pngCell11"))
+        || controller.point()["sample"].toInt() != 110)
+        return 88;
+    QKeyEvent key(QEvent::KeyPress, Qt::Key_Right, Qt::NoModifier);
+    QCoreApplication::sendEvent(quick, &key);
+    if (!resolve() || controller.point()["sample"].toInt() != 120)
+        return 89;
+    // No event processing between requesting a dependency and returning.
+    // The pending lookup must lose to the newly requested original pin.
+    for (bool neighbor : { true, false }) {
+        panel->setProperty("stage", 1);
+        if (neighbor)
+            controller.followPixel(0, 1);
+        else
+            controller.locate(int(Locate::Filtered), 7);
+        if (!controller.resolving() || !QMetaObject::invokeMethod(panel, "back") || !resolve()
+            || controller.point()["sample"].toInt() != 120 || !controller.breadcrumb().isEmpty())
+            return 101;
+    }
+    const char *names[] = { "pngPixel", "pngHeat", "pngRows", "pngLz", "pngTree", "pngBits" };
+    for (auto size : { QSize(700, 660), QSize(1300, 820) }) {
+        quick->resize(size);
+        pause();
+        for (int i = 0; i < 6; ++i) {
+            panel->setProperty("stage", i);
+            pause();
+            auto *stage = panel->findChild<QQuickItem *>(names[i]);
+            auto *heat = panel->findChild<QQuickItem *>("pngHeat");
+            auto image = quick->grabWindow();
+            if (!stage || !stage->isVisible() || stage->height() < 60 || image.isNull()
+                || panel->findChild<QQuickItem *>("pngRaster") != raster || bool(heat) != (i == 1)
+                || (heat && heat->size() != raster->size())
+                || (size.width() == 700
+                    && stage->mapToScene({ }).y() <= raster->mapToScene({ }).y()))
+                return 90;
+            if (i == 4 && size.width() == 1300) {
+                if (!click(find(stage, "pngNode00111011"))
+                    || !stage->property("inspecting").toBool()
+                    || stage->property("prefix").toString() != "00111011"
+                    || controller.point()["sample"].toInt() != 120)
+                    return 97;
+                auto *details = panel->findChild<QQuickItem *>("pngDetails");
+                if (!click(details) || !details->property("checked").toBool())
+                    return 98;
+                pause();
+                if (!click(details))
+                    return 99;
+            }
+        }
+    }
+    auto focusedField = [&](int row, int column, int bit) {
+        return untilRendered([&] {
+            auto *digit = find(quick->contentItem(), "pngFocusedBit");
+            auto *file = window.findChild<QQuickItem *>("fileView");
+            auto target = window.findChild<QQuickItem *>("inputBytes")->property("target").toMap();
+            if (!digit || !file || !file->isVisible() || target["row"].toInt() != row
+                || target["column"].toInt() != column || target["bit"].toInt() != bit)
+                return false;
+            auto pos = digit->mapToItem(file, QPointF());
+            return pos.x() >= 0 && pos.x() + digit->width() <= file->width() && pos.y() > 0
+                    && pos.y() + digit->height() <= file->height();
+        });
+    };
+    auto *bits = panel->findChild<QQuickItem *>("pngBits");
+    if (!bits || controller.chunks().isEmpty() || !click(find(bits, "pngBit2_0"))
+        || !bits->property("position").toString().contains("file 223.0"))
+        return 91;
+    // Open the second fragment before processing the pending tile reply.
+    // It must retain focus at byte 223, bit 0, even after the refresh.
+    controller.viewport(1, 1, 1, 1, 1);
+    if (!controller.resolving() || !click(find(bits, "pngFragment2")) || !focusedField(27, 7, 0)
+        || !window.property("showBytes").toBool()
+        || !window.findChild<QObject *>("inputBytes")->property("binary").toBool())
+        return 92;
+    window.setProperty("showBytes", false);
+    pause();
+    if (panel->findChild<QQuickItem *>("pngRaster") != raster)
+        return 93;
+    // The R literal at (0,0) begins at bit 3 of file byte 80, column zero.
+    quick->resize(700, 660);
+    controller.pin(0, 0);
+    // A pending change of sample invalidates the old ribbon links.
+    auto *oldLink = find(quick->contentItem(), "pngFragment2");
+    if (!controller.resolving() || !oldLink || oldLink->isEnabled()
+        || !controller.pngLink("223", 2).isEmpty() || !resolve())
+        return 102;
+    auto openField = [&](int field, int row, int column, int bit) {
+        pause();
+        auto *ribbon = panel->findChild<QQuickItem *>("pngBits");
+        if (!ribbon)
+            return false;
+        ribbon->setProperty("contentY",
+                            ribbon->property("contentHeight").toDouble() - ribbon->height());
+        pause();
+        if (!click(find(ribbon, QString("pngFragment%1").arg(field))))
+            return false;
+        return focusedField(row, column, bit);
+    };
+    if (!openField(1, 10, 0, 3) || !controller.point()["pinned"].toBool()
+        || !click(find(quick->contentItem(), "pngFocusedBit"))
+        || window.property("showBytes").toBool() || controller.point()["sample"].toInt() != 88)
+        return 103;
+    controller.pin(1, 1);
+    if (!resolve() || !openField(3, 31, 1, 3) || controller.point()["pinned"].toBool()
+        || !controller.detail().contains("End of block"))
+        return 104;
+    window.setProperty("showBytes", false);
+    quick->resize(1300, 820);
+    if (!QMetaObject::invokeMethod(panel, "back") || !resolve()
+        || controller.point()["sample"].toInt() != 120)
+        return 105;
     for (int stage = 0; stage < 6; ++stage) {
         if (!QMetaObject::invokeMethod(panel, "advance", Q_ARG(int, stage)) || !resolve())
             return 33;
@@ -254,6 +391,13 @@ int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
             return 36;
         if (filter >= 0 && controller.point()["filter"].toInt() != filter)
             return 37;
+        if (filter == 0) {
+            panel = window.findChild<QObject *>("pngInspector");
+            for (int step = 0; step < 6; ++step)
+                if (!panel || !QMetaObject::invokeMethod(panel, "advance", Q_ARG(int, step))
+                    || panel->property("stage").toInt() != step)
+                    return 100;
+        }
         if ((controller.point()["parts"] == selected["parts"]) != (filter == -1))
             return 38;
     }
@@ -299,7 +443,6 @@ int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
         controller.open(QUrl::fromLocalFile(pngFile.fileName()));
         return resolve();
     };
-    auto *quick = qobject_cast<QQuickWindow *>(&window);
     if (!openPng("grayalpha.png"))
         return 71;
     panel = window.findChild<QObject *>("pngInspector");
@@ -324,7 +467,8 @@ int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
                 && channels->property("currentIndex").toInt() == channel
                 && bytes->property("currentIndex").toInt() == byte;
     };
-    if (!area(1, 1) || !activate(channels, 1) || !activate(bytes, 1) || !sample(1, 1, 1, 1))
+    if (!area(1, 1) || !activate(channels, 1) || !panel->setProperty("stage", 2)
+        || !activate(bytes, 1) || !panel->setProperty("stage", 1) || !sample(1, 1, 1, 1))
         return 80;
     if (!activate(bytes, 0) || !activate(channels, 0)
         || !QMetaObject::invokeMethod(panel, "move", Q_ARG(int, -1), Q_ARG(int, 0))
@@ -396,6 +540,7 @@ int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
     auto *unit = window.findChild<QObject *>("pngUnit");
     if (!panel || !unit || !unit->setProperty("currentIndex", 4))
         return 58;
+    panel->setProperty("stage", 4);
     for (int frame : { 0, 1, 0 }) {
         if (!QMetaObject::invokeMethod(panel, "advance", Q_ARG(int, frame)) || !resolve())
             return 59;
@@ -424,8 +569,10 @@ int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
                 return false;
             auto frame = quick->grabWindow();
             auto dpr = quick->devicePixelRatio();
-            for (bool heat : { false, true }) {
-                auto *surface = panel->findChild<QQuickItem *>(heat ? "pngHeat" : "pngRaster");
+            if (panel->findChild<QQuickItem *>("pngHeat"))
+                return false;
+            {
+                auto *surface = panel->findChild<QQuickItem *>("pngRaster");
                 if (!surface || !surface->isVisible())
                     return false;
                 for (int x : { 7, 8, 9 }) {
@@ -433,8 +580,7 @@ int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
                             surface->mapToScene({ (x + .5) * 10 + panel->property("ox").toDouble(),
                                                   35 + panel->property("oy").toDouble() });
                     QPoint device(qFloor(pos.x() * dpr), qFloor(pos.y() * dpr));
-                    if (!frame.valid(device)
-                        || (frame.pixel(device) == 0xff35cba4) != (x < (heat ? 8 : 9)))
+                    if (!frame.valid(device) || (frame.pixel(device) == 0xff35cba4) != (x < 9))
                         return false;
                 }
             }
@@ -458,8 +604,10 @@ int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
                 return false;
             auto frame = quick->grabWindow();
             auto dpr = quick->devicePixelRatio();
-            for (bool heat : { false, true }) {
-                auto *surface = panel->findChild<QQuickItem *>(heat ? "pngHeat" : "pngRaster");
+            if (panel->findChild<QQuickItem *>("pngHeat"))
+                return false;
+            {
+                auto *surface = panel->findChild<QQuickItem *>("pngRaster");
                 if (!surface || !surface->isVisible())
                     return false;
                 auto origin = surface->mapToScene({ panel->property("ox").toDouble(),
@@ -483,6 +631,17 @@ int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
         || controller.point()["at"].toInt() != 162 || controller.point().contains("copyX")
         || !copyArrow(0, 1, false, false))
         return 87;
+    auto *animate = panel->findChild<QObject *>("pngAnimate");
+    QPointer<QObject> copy = panel->findChild<QObject *>("pngCopyTimer");
+    if (!animate || !copy || !QMetaObject::invokeMethod(animate, "clicked") || !untilRendered([&] {
+            return !controller.resolving()
+                    && controller.point()["at"] == controller.point()["begin"];
+        }))
+        return 94;
+    panel->setProperty("stage", 1);
+    pause();
+    if (copy && copy->property("running").toBool())
+        return 95;
     controller.pin(39, 3, 3);
     if (!resolve() || controller.point()["distance"].toInt() != 1)
         return 46;
@@ -501,6 +660,44 @@ int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
         || controller.point()["channel"].toInt() != 3 || !controller.breadcrumb().isEmpty())
         return 49;
 
+    // Fixed zlib fixture, 128 x 400 grayscale. The first 320 rows are
+    // zero, then 80 rows repeat a filter marker followed by 128 bytes of 0x55.
+    // Both matches have full history, first distance one and then 129.
+    auto historyPng = QByteArray::fromBase64(
+            "iVBORw0KGgoAAAANSUhEUgAAAIAAAAGQCAAAAABD9Dc4AAAAbElEQVR4nO3OMQEAAAwCIEuuf5XF"
+            "8BASkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADzrkxAQEBAQEBAQEBA"
+            "QEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQKAeeLn9SMSSqs97AAAAAElFTkSuQmCC");
+    if (!pngFile.open(QIODevice::WriteOnly) || pngFile.write(historyPng) != historyPng.size())
+        return 106;
+    pngFile.close();
+    controller.open(QUrl::fromLocalFile(pngFile.fileName()));
+    if (!resolve())
+        return 107;
+    panel = window.findChild<QObject *>("pngInspector");
+    panel->setProperty("stage", 3);
+    for (int y : { 270, 350 }) {
+        controller.pin(55, y);
+        if (!untilRendered([&] {
+                auto *list = panel->findChild<QQuickItem *>("pngHistory");
+                auto *cell = find(quick->contentItem(), "pngHistorySource");
+                auto *source = panel->findChild<QQuickItem *>("pngSourceMark");
+                auto *out = panel->findChild<QQuickItem *>("pngOutputMark");
+                if (controller.resolving() || !list || !cell || !source || !out
+                    || controller.point()["distance"].toInt() != (y == 270 ? 1 : 129)
+                    || list->property("count").toInt() != 32768)
+                    return false;
+                auto x = cell->mapToItem(list, QPointF()).x();
+                auto frame = quick->grabWindow();
+                auto color = [&](QQuickItem *mark) {
+                    auto pos = mark->mapToScene(mark->boundingRect().center())
+                            * quick->devicePixelRatio();
+                    return frame.pixel(pos.toPoint());
+                };
+                return x >= -1 && x + cell->width() <= list->width() + 1
+                        && color(source) == 0xffff88bd && color(out) == 0xff76ffe2;
+            }))
+            return 108;
+    }
     // Four different colors meet at each tile boundary. Check the actual
     // rendered raster before and after a pan, including a resized viewport.
     QImage pattern(1280, 960, QImage::Format_RGB32);
@@ -577,6 +774,8 @@ int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
     if (!QMetaObject::invokeMethod(panel, "advance", Q_ARG(int, 0))
         || !untilRendered([&] { return visible(0, 0); }))
         return 66;
+    if (panel->property("stage").toInt() != 0)
+        return 96;
     // An ordinary manual pan can move the pin out of view. A subsequent
     // history jump, even to the same coordinate, must bring it back.
     panel->setProperty("cx", 720);
@@ -592,7 +791,48 @@ int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
     controller.hit(true, (1280 * 200 * 3 - 1) / 8, 7);
     if (!untilRendered([&] { return visible(1279, 199); }))
         return 69;
+    // A tile refresh changes the point map without changing the instruction.
+    // Opening details or panning must preserve independent technical navigation.
     quick->resize(1300, 820);
+    controller.pin(640, 480);
+    if (!resolve())
+        return 109;
+    auto *details = panel->findChild<QQuickItem *>("pngDetails");
+    for (int stage : { 4, 5 }) {
+        panel->setProperty("stage", stage);
+        pause();
+        auto *diagram = panel->findChild<QQuickItem *>(names[stage]);
+        auto *graph = panel->findChild<QQuickItem *>("pngGraph");
+        QString property = stage == 4 ? "prefix" : "position";
+        if (!diagram || !details)
+            return 110;
+        if (stage == 4) {
+            auto leaf = "pngNode" + controller.point()["literalCode"].toString();
+            if (!graph || !click(find(graph, leaf)) || !diagram->setProperty("zoom", 2.0))
+                return 111;
+            pause();
+            graph->setProperty("contentX", 85.);
+        } else if (!click(find(diagram, "pngBit1_0")))
+            return 112;
+        auto before = diagram->property(property.toLatin1()).toString();
+        auto top = controller.point()["ty"];
+        if (before.isEmpty() || !click(details) || !untilRendered([&] {
+                return !controller.resolving() && controller.point()["ty"] != top;
+            }))
+            return 113;
+        auto left = controller.point()["tx"];
+        panel->setProperty("cx", stage == 4 ? 400 : 800);
+        if (!untilRendered(
+                    [&] { return !controller.resolving() && controller.point()["tx"] != left; })
+            || diagram->property(property.toLatin1()).toString() != before
+            || (stage == 4
+                && (!diagram->property("inspecting").toBool()
+                    || diagram->property("zoom").toDouble() != 2.
+                    || graph->property("contentX").toDouble() != 85.))
+            || !click(details))
+            return 114;
+        pause();
+    }
     for (auto format : { Format::Zip, Format::SevenZip, Format::Tar }) {
         auto wire = vectorBytes(format == Format::Zip                ? "two.zip"
                                         : format == Format::SevenZip ? "copy.7z"

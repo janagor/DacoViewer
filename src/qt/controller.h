@@ -37,15 +37,17 @@ public:
     Q_PROPERTY(QVariantMap point READ point NOTIFY pointChanged)
     Q_PROPERTY(QVariantMap sampleCursor READ sampleCursor NOTIFY cursorChanged)
     QVariantMap sampleCursor() const;
-    Q_PROPERTY(QVariantMap breadcrumb READ breadcrumb NOTIFY pointChanged)
+    Q_PROPERTY(QVariantMap breadcrumb READ breadcrumb NOTIFY cursorChanged)
     QVariantMap breadcrumb() const;
     Q_INVOKABLE void followPixel(int x, int y);
     Q_PROPERTY(QString hoverText READ hoverText NOTIFY hoverChanged)
     Q_PROPERTY(bool resolving READ resolving NOTIFY resolvingChanged)
+    Q_PROPERTY(bool selectionPending READ selectionPending NOTIFY cursorChanged)
     QVariantMap png() const;
     QVariantMap point() const { return m_point; }
     QString hoverText() const { return m_hoverText; }
     bool resolving() const { return m_resolving; }
+    bool selectionPending() const { return m_selectionPending; }
     Q_INVOKABLE void pin(int x, int y, int channel = 0, int byte = 0, int width = 1,
                          int height = 1);
     Q_INVOKABLE void hover(int x, int y);
@@ -53,6 +55,10 @@ public:
     Q_INVOKABLE void locate(int by, int at);
     Q_INVOKABLE void unpin();
     Q_INVOKABLE void pngRun(int filter);
+    Q_INVOKABLE void rowWindow(int from);
+    Q_INVOKABLE QVariantList chunks() const;
+    Q_INVOKABLE QVariantMap pngLink(QString offset, int group);
+    Q_INVOKABLE QVariantList historyBins() const;
     Q_INVOKABLE QString history(int index) const;
     Q_INVOKABLE QStringList codes(int alphabet, QString find) const;
     QAbstractItemModel *structure() { return &m_tree; }
@@ -135,14 +141,14 @@ private:
     PngReply m_reply;
     Offset m_serial = 0, m_hoverId = 0;
     int m_filter = -1;
-    QString m_originalStats;
+    QString m_originalStats, m_pngScope;
     QVariantMap m_point;
-    std::optional<Pixel> m_breadcrumb;
+    std::optional<PngQuery> m_breadcrumb;
     QByteArray m_viewport;
     unsigned m_tileX = 0, m_tileY = 0;
     bool m_replayed = false;
     QString m_hoverText;
-    bool m_resolving = false, m_pinned = false, m_reveal = false;
+    bool m_resolving = false, m_pinned = false, m_selectionPending = false;
     void clear();
     void buildIndex();
     struct Entry

@@ -56,7 +56,7 @@ struct PngData
     Pixel reverse(Offset at) const;
     unsigned residual(Offset at) const;
     bool reconstruct(StopToken stop);
-    std::vector<Range> fragments(Range bits) const;
+    std::vector<Range> fragments(Range bits, std::vector<Range> *chunks = nullptr) const;
 };
 class IdatSource final : public Source
 {

@@ -494,6 +494,8 @@ QString Controller::summary() const
 }
 QString Controller::detail() const
 {
+    if (!m_pngScope.isEmpty())
+        return m_pngScope;
     if (!m_selected && m_point.contains("error"))
         return m_point.value("error").toString();
     if (!m_selected && m_point.value("blockOnly").toBool())

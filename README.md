@@ -112,20 +112,43 @@ Windows and macOS have unverified build presets.
 
 ## Trace a static PNG
 
+The six buttons above the image follow encoding order. The reconstructed
+image stays on the left, or above the active view on narrow windows.
+Only **Filter** shows the residual image. Open **Technical details** below
+the panes for offsets, conversion, instruction ranges and run comparison.
+
 Open [worked.png](test/corpus/worked.png). Click the bottom-right pixel
-and choose **R**. The first coordinate is (0, 0). At (1, 1) the left,
+and choose **R**. **Pixel** centers a 5 × 5 neighborhood on the stored
+value and shows the channel values below. Click any populated cell to
+move the pin. The first coordinate is (0, 0). At (1, 1) the left,
 above and upper-left red values are 110, 90 and 88. **Filter** shows how
 Paeth estimates 112 and chooses 110. Adding the residual 10 gives red 120.
 Click a predictor input to follow it and use the pixel breadcrumb to return.
 
 **Row bytes** shows the filter marker at inflated byte 7 and the residual
-at 11. The reconstructed raster offset is 9. **LZ77** identifies literal
-12. **Huffman / block** shows its fixed code and searchable alphabets.
+at 11. The reconstructed raster offset is 9. The byte grid wraps by
+scanline and shows pass-local rows for Adam7. Page through 96-byte windows
+without moving the pin, or press **@11** to return to the selected byte.
+A filled cell belongs to the selection, an outline to its instruction.
+Click a filter marker to select its row.
+
+**LZ77** identifies literal 12. **Huffman / block** highlights its fixed
+code `00111010`. Switch alphabets or click a branch marked **+** to
+inspect other codes without changing the selection. Drag the tree to pan,
+zoom with the wheel or **−** and **+**, then press **Reset** to refit the
+selected path. Search the code table or switch to **Construction** in
+technical details.
+
 **IDAT** locates logical bits [107, 115) in two physical spans, [1683, 1688)
 and [1784, 1787). The ribbon follows transmission order, with bit 0 at the
-least significant end of each byte. Click a fragment to reveal it in the
-file. In **File view**, click a bit or tree packet to navigate back to
-the samples. A checksum or header describes its enclosing scope.
+least significant end of each byte. Select a bit to see both coordinates.
+Click a **File** link to reveal that physical fragment in **File view**.
+Amber marks its first bit. Structural fields such as end-of-block codes
+have their own highlights and no pixel. Panning the raster or opening
+details preserves the selected ribbon bit and tree path.
+Clicking a mapped input bit returns to the affected samples. A checksum
+or header describes its enclosing scope. Both block strips let you
+select a completed block.
 
 Try [overlap.png](test/corpus/overlap.png) to follow a match one byte at a
 time. The history shows up to 32 KiB of earlier filtered bytes. An arrow
@@ -140,8 +163,8 @@ payload byte. The original file cannot reveal discarded encoder choices.
   keys. Drag a rectangle for separate scanline intervals up to 64 × 64.
   Escape clears a hover or dependency before releasing the selection.
 - Wheel to zoom, Shift-drag or right-drag to pan, and click the thumbnail
-  to move the viewport. The views share a transform. On narrow windows
-  switch between **Residuals** and **Raster**. Following a dependency or
+  to move the viewport. The raster and residual share a transform.
+  Following a dependency or
   stepping to a sample outside the viewport brings that destination into
   view. Panning alone leaves the selection where it was.
 - A solid outline marks the selection. Dashed outlines show predictor
@@ -151,9 +174,13 @@ payload byte. The original file cannot reveal discarded encoder choices.
   color management. The stored sample and any transparency key retain
   their original precision.
 - In **LZ77**, green marks the current instruction’s output. The raster
-  highlights each pixel with at least one affected byte. The residual
-  pane highlights only the displayed channel and byte. A match can end
-  partway through a pixel, so these highlights can differ.
+  highlights each pixel with at least one affected byte, including
+  partial-pixel matches and all samples sharing a packed byte.
+  The overview plots mean filtered byte values in up to 128 bins.
+  Pink marks the source and green marks the output cursor. Click the
+  overview or a history byte to navigate. **Follow source** takes one
+  dependency step. **Animate copy** starts at the first output byte
+  and advances in production order, including overlapping reads.
 - Use [packed.png](test/corpus/packed.png) to inspect a packed byte before
   extracting a sample, [grayalpha.png](test/corpus/grayalpha.png) to
   switch between high and low bytes and [passes.png](test/corpus/passes.png)
@@ -165,8 +192,10 @@ payload byte. The original file cannot reveal discarded encoder choices.
   button returns to the pinned coordinate and channel after following
   dependencies, including a jump through **File view**.
 - **Play**, **Back**, **Step** and the timeline use one cursor. **This pixel**
-  follows the six stages. Pixel and row steps follow the scan order.
-  Token and block steps follow the recorded stream. An empty block
+  plays from IDAT to Pixel for the original, and from Pixel to IDAT
+  for experiments. Pixel and row steps follow scan order while token
+  and block steps follow the stream. All four keep the chosen view.
+  Use the speed selector for both playback and copy animation. An empty block
   retains its boundaries and construction in **Huffman / block**, with
   no pixel highlight. Animation is explanatory. The byte counts and filter
   and block distributions are final totals after validation.
@@ -184,7 +213,7 @@ original. No file is written. Ancillary metadata other than transparency
 is omitted. Compare both whole PNG size and IDAT body size. Timing
 covers the encoder call only.
 
-**Adaptive estimate** scores all five predictors on the active scanline.
+**Adaptive estimate** opens Filter and scores all five predictors on the active scanline.
 Use row steps to compare rows. The score sums absolute signed residuals,
 breaking ties in PNG filter-number order. A smaller score does not
 guarantee smaller compressed output. The public writer supports one
@@ -203,7 +232,11 @@ neighboring tokens. At actual size and above, the viewer assembles
 full-resolution tiles of up to 512 × 512 samples, one reply at a time.
 The viewport holds up to 4,194,304 samples, with coarser sampling for
 zoomed-out overviews. Coordinates always resolve against the full raster.
-The scanline window holds 96 bytes. If raster or work limits
+The scanline window holds 96 bytes. The tree shows at most 31 nodes.
+The ribbon shows the block prefix, selected instruction or stored byte,
+end code and final padding as separate windows. The chunk strip shows
+up to 25 nearby chunks, falling back to the exact linked chunks if
+the tree omitted them. If raster or work limits
 prevent selection, the inspector still shows available chunks and file
 bytes. CRC or Adler-32 failures leave any delivered bytes provisional.
 
@@ -214,11 +247,21 @@ Pin latency ends at the next rendered frame after the worker reply.
 Replay forces a trace miss at the final pixel. Cancellation includes
 joining the worker after receiving the initial file page.
 
-| PNG | Peak RSS (KiB) | Pin to frame (ms) | Replay (ms) | Cancel (ms) |
+The first two measurement columns compare the previous inspector with
+the six-stage workspace at the default window size. Replay and cancellation
+times are for the six-stage build.
+
+| PNG | Peak RSS, previous → new (KiB) | Pin to frame, previous → new (ms) | Replay (ms) | Cancel (ms) |
 | --- | ---: | ---: | ---: | ---: |
-| 2 × 2 RGB worked example | 100876 | 40.37 | 0.25 | 0.09 |
-| 2048 × 1024 RGBA random, stored | 180012 | 58.30 | 35.24 | 3.37 |
-| 2048 × 1024 RGBA zeros, dynamic | 170932 | 49.15 | 58.18 | 2.94 |
+| 2 × 2 RGB worked example | 100876 → 102116 | 40.37 → 43.50 | 0.16 | 0.05 |
+| 2048 × 1024 RGBA random, stored | 180012 → 186596 | 58.30 → 77.72 | 30.83 | 2.27 |
+| 2048 × 1024 RGBA zeros, dynamic | 170932 → 178688 | 49.15 → 65.79 | 51.35 | 2.50 |
+
+On the two larger fixtures the redesigned workspace used 6.4–7.6 MiB
+more peak memory and took 16.6–19.4 ms longer to display a pin. The
+raster now has half the workspace and can request more visible samples.
+These end-to-end measurements include tile assembly, the neighborhood
+and the rendered frame. They do not isolate the cost of each change.
 
 Build with GUI, codecs and `-DDACOVIEWER_BUILD_BENCHMARKS=ON`, then run
 
@@ -226,7 +269,9 @@ Build with GUI, codecs and `-DDACOVIEWER_BUILD_BENCHMARKS=ON`, then run
 python3 benchmarks/png.py out/random.png
 export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
 for image in test/corpus/worked.png out/random.png test/corpus/trace.png; do
-    out/build/expanded-viewer/dacoviewer --benchmark-png "$PWD/$image"
+    for attempt in 1 2 3; do
+        out/build/expanded-release/dacoviewer --benchmark-png "$PWD/$image"
+    done
 done
 ```
 
