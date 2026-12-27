@@ -100,6 +100,11 @@ window.ready = false;
 window.errors = [];
 window.sessionErrors = [];
 window.Worker = class extends Worker {
+    postMessage(data, ...args) {
+        if (this === window.viewerWorker && data.type === "open" && window.report)
+            report.expected = data.id;
+        super.postMessage(data, ...args);
+    }
     constructor(...args) {
         if (location.search === "?faults") args[0] = "fault-worker.js";
         super(...args);
@@ -111,6 +116,10 @@ window.Worker = class extends Worker {
             if (data.type === "metrics") report.metrics = data;
             if (data.type === "cancelled") report.delay = performance.now() - report.cancel;
             if (data.type !== "batch") return;
+            if (this === window.viewerWorker && data.id !== report.expected) return;
+            if (data.kind === 7 && data.pngVersion === 1 && data.bytes.length > 800 && data.bytes.length < 8192) {
+                report.png = Array.from(data.bytes);
+            }
             if (this === window.probe && data.kind === 5 && data.id === "solid") {
                 setTimeout(() => {
                     report.cancel = performance.now();
@@ -219,7 +228,7 @@ def await_preview(page, name):
             const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
             ctx.drawImage(bitmap, 0, 0);
             bitmap.close();
-            const p = ctx.getImageData(25, 150, 260, 110).data;
+            const p = ctx.getImageData(25, 150, 370, 280).data;
             let red = 0, green = 0, wave = 0;
             for (let i=0; i<p.length; i+=4) {
                 if (p[i]===255 && !p[i+1] && !p[i+2]) ++red;
@@ -232,6 +241,60 @@ def await_preview(page, name):
             return
         page.wait_for_timeout(100)
     raise AssertionError((name, colors))
+
+
+def png_selection(page, corpus):
+    # Compare actual worker semantics to the independent snapshot.cpp answer,
+    # then check the rendered selection and scrub all the way back to file bits.
+    pick(page, "worked.png", (corpus / "worked.png").read_bytes())
+    page.wait_for_function("report.done && report.png")
+    page.wait_for_timeout(350)
+    page.mouse.click(344, 420, delay=50)
+    page.wait_for_function("report.png?.[24] === 1 && report.png?.[28] === 1")
+    packet = bytes(page.evaluate("report.png"))
+    assert struct.unpack_from("<5I", packet, 24) == (1, 1, 0, 0, 120)
+    assert struct.unpack_from("<4Q", packet, 80) == (1, 7, 11, 9)
+    assert struct.unpack_from("<7I", packet, 112) == (4, 110, 90, 88, 110, 10, 120)
+    assert b"00111010" in packet
+    assert struct.pack("<QQQQ", 1683, 1688, 1784, 1787) in packet
+
+    def rendered():
+        page.wait_for_timeout(400)
+        png = b64encode(page.screenshot()).decode()
+        return page.evaluate("""async png => {
+            const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));
+            const bitmap = await createImageBitmap(new Blob([bytes], {type:"image/png"}));
+            const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+            ctx.drawImage(bitmap, 0, 0);
+            const p = ctx.getImageData(0,0,bitmap.width,bitmap.height).data;
+            let outline=0, numbers=0, bits=0;
+            for(let i=0;i<p.length;i+=4) {
+                const x=(i/4)%bitmap.width, y=Math.floor((i/4)/bitmap.width);
+                if (y<600 && p[i]===118 && p[i+1]===255 && p[i+2]===226) ++outline;
+                if (x>335 && x<398 && y>460 && y<507 && p[i]>185 && p[i+1]>185 && p[i+2]>185) ++numbers;
+                if (y>625 && p[i]===32 && p[i+1]===88 && p[i+2]===79) ++bits;
+            }
+            bitmap.close();
+            return [outline,numbers,bits];
+        }""", png)
+
+    outline, numbers, _ = rendered()
+    assert outline > 500 and numbers > 5, (outline, numbers)
+    page.mouse.move(1195, 836)
+    page.mouse.down()
+    page.mouse.move(305, 836, steps=7)
+    page.mouse.up()
+    outline, _, bits = rendered()
+    assert outline > 500 and bits > 1000, (outline, bits)
+    # Cancel an in-flight PNG analysis, then select the same coordinate
+    # from a different source generation through the real picker.
+    pick(page, "trace.png", (corpus / "trace.png").read_bytes())
+    page.mouse.click(1320, 30, delay=30)
+    page.wait_for_function("!bridge.id && !bridge.file", timeout=6000)
+    pick(page, "again.png", (corpus / "worked.png").read_bytes())
+    page.wait_for_function("report.done && report.png")
+    assert bytes(page.evaluate("report.png"))[24:32] == bytes(8)
+    print("PNG picker, exact fragments, scrub, cancellation and replacement passed")
 
 
 def replay_bounds(page):
@@ -401,7 +464,8 @@ def run(engine, url):
         page.wait_for_timeout(150)
     choose_format(0)
     pick(page)
-    assert result()[1:] == (2, 0, 4, 4)
+    drl = result()[1:]
+    assert drl == (2, 0, 4, 4), drl
     page.wait_for_timeout(350)
     page.mouse.click(503, 653)
     check_selection(page, True)
@@ -411,6 +475,7 @@ def run(engine, url):
     check_selection(page, True)
     replay_bounds(page)
     page.keyboard.press("Tab")
+    png_selection(page, corpus_root)
     page.set_viewport_size({"width": 1200, "height": 800})
     generation = 0
 
@@ -542,13 +607,46 @@ def run(engine, url):
     # work allowance even though together they exceed the raster cap.
     generation += 1
     data = (corpus_root / "trace.png").read_bytes()
+    # Add four file pages beyond the first one for interleaved byte navigation.
+    ancillary = b"tEXtNote\0" + b"a" * (4 << 16)
+    data = (data[:33] + struct.pack(">I", len(ancillary) - 4) + ancillary
+            + struct.pack(">I", zlib.crc32(ancillary)) + data[33:])
     page.evaluate("openProbe", [list(data), 11, str(generation)])
     page.wait_for_function("window.report?.done", timeout=20000)
     header = bytes(page.evaluate("report.parts[0][1]"))
     assert struct.unpack_from("<II", header, 8) == (11, 0)
     assert struct.unpack_from("<QQ", header, 80) == (8 << 20, 8 << 20)
     assert wire_stats(header)[1] > 0
-    print("Expanded corpus passed", len(samples))
+    # Supersede an expensive last-pixel replay while it is yielding. All four
+    # same-generation file page slots must receive a response during the switch.
+    def query(number, x, y, tile):
+        return list(struct.pack("<QQQIIIIIQIIIIIII", generation, generation, number,
+                                x, y, 0, 0, 0, 0, 0, 0, tile, tile, 1, 1, 1))
+
+    page.evaluate("""([id, first, second]) => {
+        report.pages = [];
+        const receive = ({data}) => {
+            if (data.id !== id || data.type !== 'batch') return;
+            if (data.kind === 5) report.pages.push([data.offset,data.bytes.length,data.bytes[0]]);
+            if (data.kind === 7 && data.request === '2') report.replaced = true;
+            if (report.pages.length === 4 && report.replaced)
+                probe.removeEventListener('message', receive);
+        };
+        probe.addEventListener('message', receive);
+        const request = (number, bytes) =>
+            probe.postMessage({type:'png',id,version:2,pngVersion:1,request:String(number),
+                               bytes:new Uint8Array(bytes)});
+        request(1, first);
+        setTimeout(() => {
+            request(2, second);
+            for (let i=1;i<=4;++i)
+                probe.postMessage({type:'page',version:2,id,offset:i*65536});
+        }, 12);
+    }""", [str(generation), query(1, 2047, 1023, 512), query(2, 0, 0, 0)])
+    page.wait_for_function("report.replaced && report.pages.length === 4", timeout=15000)
+    assert page.evaluate("report.pages") == [
+        [i, len(data[i:i+65536]), data[i]] for i in range(65536, 5*65536, 65536)]
+    print("Expanded corpus, replay replacement and file pages passed", len(samples))
     # The second solid entry follows an 8 MiB prefix. Allow the worker
     # to enter folder decoding before cancelling and replacing the session.
     solid = (corpus_root / "prefix.7z").read_bytes()

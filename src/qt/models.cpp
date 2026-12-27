@@ -84,6 +84,7 @@ void ByteRows::reset(Offset generation, Offset size, Snapshot snapshot)
     m_base = 0;
     m_snapshot = std::move(snapshot);
     m_selection = nullptr;
+    m_fragments.clear();
     m_cache.clear();
     m_requested.clear();
     endResetModel();
@@ -150,6 +151,10 @@ QVariant ByteRows::data(const QModelIndex &item, int role) const
                     if (m_selection->bits.contains(at * 8 + i))
                         mask |= 1u << (m_selection->order == Order::Lsb ? i : 7 - i);
         }
+        for (auto part : m_fragments)
+            for (unsigned bit = 0; bit < 8; ++bit)
+                if (part.contains(at * 8 + bit))
+                    mask |= 1u << bit;
         cells.push_back(QVariantMap{
                 { "hex",
                   value < 0 ? QStringLiteral("··")
@@ -176,8 +181,15 @@ void ByteRows::retryPages()
     m_requested.clear();
     refresh();
 }
+void ByteRows::fragments(std::vector<Range> spans)
+{
+    m_selection = nullptr;
+    m_fragments = std::move(spans);
+    refresh();
+}
 void ByteRows::select(const Node *node)
 {
+    m_fragments.clear();
     m_selection = node;
     refresh();
 }

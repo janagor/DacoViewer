@@ -1,4 +1,7 @@
 #include "controller.h"
+#ifdef DACOVIEWER_CODEC
+#  include "vectors.h"
+#endif
 #include <QFile>
 #include <QFileInfo>
 #include "models.h"
@@ -53,6 +56,13 @@ int main(int argc, char **argv)
     auto first = input.data(input.index(0), Qt::UserRole).toList().first().toMap();
     if (first["mask"].toInt() != 240)
         return 4;
+    input.fragments({ { 1, 4 }, { 8, 10 } });
+    auto split = input.data(input.index(0), Qt::UserRole).toList();
+    if (split[0].toMap()["mask"].toInt() != 14 || split[1].toMap()["mask"].toInt() != 3)
+        return 37;
+    input.reset(3, 9);
+    if (input.data(input.index(0), Qt::UserRole).toList()[1].toMap()["mask"].toInt() != 0)
+        return 38;
     tree.reset({ });
     input.reset(3, 0);
     if (tree.parent(stale).isValid() || tree.data(stale, Qt::UserRole).isValid()
@@ -171,6 +181,67 @@ int main(int argc, char **argv)
             return 14;
     if (!controller.failed())
         return 15;
+#ifdef DACOVIEWER_CODEC
+    {
+        if (!file.open(QIODevice::WriteOnly))
+            return 39;
+        auto worked = vectorBytes("worked.png");
+        file.write(reinterpret_cast<const char *>(worked.data()), qint64(worked.size()));
+        file.close();
+        controller.reopen();
+        while (controller.busy())
+            if (!change.wait(3000))
+                return 40;
+        QSignalSpy details(&controller, &Controller::pointChanged);
+        controller.pin(0, 0);
+        controller.pin(1, 1);
+        while (controller.resolving())
+            if (!details.wait(3000))
+                return 41;
+        if (controller.point()["sample"].toInt() != 120
+            || controller.point()["parts"].toList().size() != 2)
+            return 42;
+        controller.hit(false, 27, 7, 0);
+        while (controller.resolving())
+            if (!details.wait(3000))
+                return 43;
+        if (controller.point()["at"].toInt() != 11)
+            return 44;
+        controller.locate(int(Locate::Filtered), 7);
+        while (controller.resolving())
+            if (!details.wait(3000))
+                return 45;
+        if (!controller.point()["markerOnly"].toBool())
+            return 46;
+        controller.pin(0, 1);
+        controller.cancel();
+        QCoreApplication::processEvents();
+        if (!controller.point().isEmpty() || controller.resolving())
+            return 47;
+        auto fragmented = fragmentedPng(65534);
+        if (!file.open(QIODevice::WriteOnly))
+            return 48;
+        file.write(reinterpret_cast<const char *>(fragmented.data()), qint64(fragmented.size()));
+        file.close();
+        controller.open(QUrl::fromLocalFile(file.fileName()));
+        while (controller.busy())
+            if (!change.wait(10000))
+                return 49;
+        constexpr int last = 41 + 13 * (65534 - 5);
+        auto click = [&](int offset) {
+            controller.hit(false, offset / 8, offset % 8, 4);
+            while (controller.resolving())
+                if (!details.wait(5000))
+                    return false;
+            return true;
+        };
+        if (!click(last) || !controller.selectedId().isEmpty()
+            || controller.point()["x"].toInt() != 65521 || !controller.point()["pinned"].toBool())
+            return 50;
+        if (!click(last + 1) || !controller.detail().contains("Outside IDAT payload"))
+            return 51;
+    }
+#endif
     file.remove();
     return 0;
 }

@@ -1,14 +1,51 @@
 #include "controller.h"
 #include <QFile>
+#include <QQuickWindow>
+#include <QQuickItem>
 #include <QTemporaryDir>
 #include <QEventLoop>
 #include <QTimer>
+#include <QCoreApplication>
+#include <QPointer>
+#include <QElapsedTimer>
 #ifdef DACOVIEWER_CODEC
 #  include "vectors.h"
 #endif
 
 int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
 {
+    auto pause = [] {
+        QEventLoop frame;
+        QTimer::singleShot(100, &frame, &QEventLoop::quit);
+        frame.exec();
+    };
+    auto untilRendered = [&](auto ready) {
+        QElapsedTimer watch;
+        watch.start();
+        do {
+            pause();
+            if (ready())
+                return true;
+        } while (watch.elapsed() < 5000);
+        return false;
+    };
+    auto narrowFileView = [&] {
+        auto *view = window.findChild<QQuickItem *>("fileView");
+        auto *input = window.findChild<QQuickItem *>("inputBytes");
+        window.setProperty("width", 700);
+        if (!view || !input || !untilRendered([&] {
+                return view->isVisible() && view->width() > 0 && view->width() <= 700
+                        && view->property("contentWidth").toDouble() >= 1130
+                        && input->width() >= 840;
+            }))
+            return false;
+        view->setProperty("contentX", view->property("contentWidth").toDouble() - view->width());
+        bool reachable =
+                untilRendered([&] { return input->mapToScene({ input->width(), 0 }).x() <= 700; });
+        window.setProperty("width", 1300);
+        pause();
+        return reachable;
+    };
     auto *playback = window.findChild<QObject *>("packetPlayback");
     if (!playback)
         return 9;
@@ -83,6 +120,8 @@ int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
             return 8;
 #endif
     }
+    if (!narrowFileView())
+        return 41;
 #ifdef DACOVIEWER_CODEC
     using namespace dacoviewer;
     auto finish = [&] {
@@ -141,6 +180,419 @@ int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
         } else if (example.format != Format::Flac && !controller.thumbnail().isEmpty())
             return 23;
     }
+    auto resolve = [&] {
+        QElapsedTimer watch;
+        watch.start();
+        while ((controller.busy() || controller.resolving()) && watch.elapsed() < 5000)
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        return !controller.busy() && !controller.resolving() && !controller.failed();
+    };
+    QFile pngFile(directory.filePath("worked.png"));
+    auto data = vectorBytes("worked.png");
+    if (!pngFile.open(QIODevice::WriteOnly)
+        || pngFile.write(reinterpret_cast<const char *>(data.data()), qint64(data.size()))
+                != qint64(data.size()))
+        return 29;
+    pngFile.close();
+    controller.open(QUrl::fromLocalFile(pngFile.fileName()));
+    if (!resolve())
+        return 30;
+    auto *panel = window.findChild<QObject *>("pngInspector");
+    QPointer<QObject> timer = window.findChild<QObject *>("pngPlayback");
+    if (!panel || !timer || !timer->setProperty("running", true))
+        return 31;
+    controller.pin(1, 1);
+    if (timer->property("running").toBool() || !resolve())
+        return 32;
+    auto selected = controller.point();
+    for (int stage = 0; stage < 6; ++stage) {
+        if (!QMetaObject::invokeMethod(panel, "advance", Q_ARG(int, stage)) || !resolve())
+            return 33;
+        if (panel->property("stage").toInt() != 5 - stage
+            || controller.point()["sample"].toInt() != 120)
+            return 34;
+    }
+    if (controller.point()["parts"] != selected["parts"])
+        return 35;
+    // A marker belongs to a row. Neither the Filter nor Pixel panel
+    // should borrow offsets, predictor inputs or color from the first pixel.
+    panel->setProperty("stage", 1);
+    auto *markerButton = panel->findChild<QObject *>("pngFilterByte");
+    int markerOutput = -2;
+    auto scroll = QObject::connect(&controller, &Controller::scroll, &window,
+                                   [&](int, int output) { markerOutput = output; });
+    bool followed = markerButton && QMetaObject::invokeMethod(markerButton, "clicked") && resolve();
+    QObject::disconnect(scroll);
+    if (!followed)
+        return 74;
+    auto marker = controller.point();
+    if (!marker["markerOnly"].toBool() || marker["at"].toInt() != 7 || marker["filter"].toInt() != 4
+        || markerOutput != -1 || marker["parts"].toList().isEmpty())
+        return 75;
+    for (auto key : { "geometry", "colors", "rgba", "pixel", "sample", "left", "above", "corner",
+                      "prediction", "formula", "result", "residual" })
+        if (marker.contains(key))
+            return 76;
+    for (int stage : { 1, 0 }) {
+        panel->setProperty("stage", stage);
+        auto *summary = panel->findChild<QQuickItem *>("pngMarkerSummary");
+        if (!summary || !summary->isVisible()
+            || !summary->property("text").toString().contains("Paeth filter (4) · inflated byte 7")
+            || panel->findChild<QObject *>("pngFilterByte"))
+            return 77;
+    }
+    if (!QMetaObject::invokeMethod(panel, "back") || !resolve()
+        || controller.point()["sample"].toInt() != 120
+        || controller.point()["prediction"].toInt() != 110
+        || controller.point()["parts"] != selected["parts"] || !controller.breadcrumb().isEmpty())
+        return 78;
+    for (int filter : { 0, 1, 2, 3, 4, -1 }) {
+        controller.pngRun(filter);
+        if (!resolve() || controller.point()["sample"].toInt() != 120
+            || controller.png()["filter"].toInt() != filter)
+            return 36;
+        if (filter >= 0 && controller.point()["filter"].toInt() != filter)
+            return 37;
+        if ((controller.point()["parts"] == selected["parts"]) != (filter == -1))
+            return 38;
+    }
+    // Switching runs from a marker must resolve the original pin.
+    auto returnAcrossRuns = [&](int x, int y, int channel, int byte) {
+        controller.pin(x, y, channel, byte);
+        if (!resolve())
+            return false;
+        auto sample = controller.point()["sample"];
+        auto original = controller.point()["parts"];
+        for (int filter : { 0, -1 }) {
+            controller.locate(int(Locate::Filtered), controller.point()["marker"].toInt());
+            if (!resolve() || !controller.point()["markerOnly"].toBool()
+                || controller.breadcrumb().isEmpty())
+                return false;
+            controller.pngRun(filter);
+            if (!resolve() || controller.png()["filter"].toInt() != filter)
+                return false;
+            auto p = controller.point();
+            if (!p["pinned"].toBool() || p["markerOnly"].toBool() || p["x"].toInt() != x
+                || p["y"].toInt() != y || p["channel"].toInt() != channel
+                || p["byte"].toInt() != byte || p["sample"] != sample
+                || !controller.breadcrumb().isEmpty() || (filter == -1 && p["parts"] != original))
+                return false;
+        }
+        return true;
+    };
+    if (!returnAcrossRuns(1, 1, 2, 0))
+        return 70;
+    timer = window.findChild<QObject *>("pngPlayback");
+    if (!timer || !timer->setProperty("running", true))
+        return 39;
+    controller.cancel();
+    if ((timer && timer->property("running").toBool()) || !controller.point().isEmpty())
+        return 40;
+    auto openPng = [&](std::string_view name) {
+        auto bytes = vectorBytes(name);
+        if (!pngFile.open(QIODevice::WriteOnly)
+            || pngFile.write(reinterpret_cast<const char *>(bytes.data()), qint64(bytes.size()))
+                    != qint64(bytes.size()))
+            return false;
+        pngFile.close();
+        controller.open(QUrl::fromLocalFile(pngFile.fileName()));
+        return resolve();
+    };
+    auto *quick = qobject_cast<QQuickWindow *>(&window);
+    if (!openPng("grayalpha.png"))
+        return 71;
+    panel = window.findChild<QObject *>("pngInspector");
+    auto *channels = window.findChild<QObject *>("pngChannel");
+    auto *bytes = window.findChild<QObject *>("pngByte");
+    if (!panel || !channels || !bytes)
+        return 79;
+    // Do not process any worker replies between these individual actions.
+    auto activate = [](QObject *selector, int index) {
+        return QMetaObject::invokeMethod(selector, "activated", Q_ARG(int, index));
+    };
+    auto area = [&](int x, int w) {
+        return QMetaObject::invokeMethod(panel, "selectArea", Q_ARG(int, x), Q_ARG(int, 0),
+                                         Q_ARG(int, w), Q_ARG(int, 1));
+    };
+    auto sample = [&](int x, int channel, int byte, int width) {
+        if (!controller.resolving() || !resolve())
+            return false;
+        auto p = controller.point();
+        return p["pinned"].toBool() && p["x"].toInt() == x && p["channel"].toInt() == channel
+                && p["byte"].toInt() == byte && p["gw"].toInt() == width
+                && channels->property("currentIndex").toInt() == channel
+                && bytes->property("currentIndex").toInt() == byte;
+    };
+    if (!area(1, 1) || !activate(channels, 1) || !activate(bytes, 1) || !sample(1, 1, 1, 1))
+        return 80;
+    if (!activate(bytes, 0) || !activate(channels, 0)
+        || !QMetaObject::invokeMethod(panel, "move", Q_ARG(int, -1), Q_ARG(int, 0))
+        || !sample(0, 0, 0, 1))
+        return 81;
+    if (!activate(channels, 1) || !activate(bytes, 1) || !area(0, 2) || !activate(channels, 0)
+        || !sample(0, 0, 1, 2))
+        return 82;
+    if (!returnAcrossRuns(1, 0, 1, 1))
+        return 71;
+    auto packedSample = [&](int x, int y, int count) {
+        controller.pin(x, y);
+        if (!resolve())
+            return false;
+        auto p = controller.point();
+        return p["samplesInByte"].toInt() == count
+                && p["operation"].toString().contains(
+                        count > 1 || p["length"].toInt() > 1 ? "shared" : "direct");
+    };
+    if (!openPng("packed.png"))
+        return 83;
+    for (int x = 0; x < 3; ++x)
+        if (!packedSample(x, 1, 3) || controller.point()["token"].toInt() != 4
+            || !controller.point()["logical"].toString().contains("[43, 51)"))
+            return 84;
+    if (!openPng("nibbles.png") || !packedSample(0, 0, 2) || !packedSample(2, 0, 1)
+        || !controller.point()["operation"].toString().contains("direct"))
+        return 85;
+    if (!openPng("passes.png"))
+        return 42;
+    if (!packedSample(0, 0, 1) || !packedSample(4, 0, 1) || !packedSample(4, 1, 5))
+        return 86;
+    controller.pin(2, 3);
+    if (!resolve())
+        return 43;
+    controller.locate(int(Locate::Filtered), controller.point()["marker"].toInt());
+    if (!resolve() || !controller.point()["markerOnly"].toBool()
+        || controller.point()["pass"].toInt() != 7 || controller.point()["line"].toInt() != 1)
+        return 44;
+    panel = window.findChild<QObject *>("pngInspector");
+    if (!panel || !panel->setProperty("scaleFactor", 24.0))
+        return 55;
+    // The first two Adam7 rows have the same final Y, but disjoint X origins.
+    for (int passRow : { 0, 1 }) {
+        controller.locate(int(Locate::Row), passRow);
+        if (!untilRendered([&] {
+                auto *surface = panel->findChild<QQuickItem *>("pngRaster");
+                if (!surface || controller.resolving()
+                    || !controller.point()["markerOnly"].toBool())
+                    return false;
+                auto frame = quick->grabWindow();
+                auto dpr = quick->devicePixelRatio();
+                for (int x = 0; x < 5; ++x) {
+                    auto pos =
+                            surface->mapToScene({ (x + .5) * 24 + panel->property("ox").toDouble(),
+                                                  12 + panel->property("oy").toDouble() });
+                    QPoint device(qFloor(pos.x() * dpr), qFloor(pos.y() * dpr));
+                    if (!frame.valid(device)
+                        || (frame.pixel(device) == 0xffffbc66) != (x == passRow * 4))
+                        return false;
+                }
+                return true;
+            }))
+            return 56;
+    }
+    if (!openPng("empty-block.png"))
+        return 57;
+    panel = window.findChild<QObject *>("pngInspector");
+    auto *unit = window.findChild<QObject *>("pngUnit");
+    if (!panel || !unit || !unit->setProperty("currentIndex", 4))
+        return 58;
+    for (int frame : { 0, 1, 0 }) {
+        if (!QMetaObject::invokeMethod(panel, "advance", Q_ARG(int, frame)) || !resolve())
+            return 59;
+        auto point = controller.point();
+        auto *strip = panel->findChild<QQuickItem *>("pngBlockStrip");
+        if (!strip || !strip->isVisible() || strip->property("count").toInt() != 2
+            || panel->property("frame").toInt() != frame || point["block"].toInt() != frame + 1
+            || point["blockOnly"].toBool() != (frame == 1) || !point["pinned"].toBool())
+            return 60;
+        if (frame == 1
+            && (point.contains("x") || point.contains("sample")
+                || !point["path"].toString().contains("[168, 208)")
+                || !point["construction"].toString().contains("LEN")))
+            return 61;
+    }
+    if (!openPng("overlap.png"))
+        return 45;
+    // The match ends midway through pixel (8, 3). The raster highlights
+    // it, but the B residual belongs to the next instruction.
+    panel = window.findChild<QObject *>("pngInspector");
+    if (!panel || !panel->setProperty("scaleFactor", 10.0) || !panel->setProperty("stage", 3))
+        return 72;
+    controller.locate(int(Locate::Filtered), 260);
+    if (!untilRendered([&] {
+            if (controller.resolving() || controller.point()["channel"].toInt() != 2)
+                return false;
+            auto frame = quick->grabWindow();
+            auto dpr = quick->devicePixelRatio();
+            for (bool heat : { false, true }) {
+                auto *surface = panel->findChild<QQuickItem *>(heat ? "pngHeat" : "pngRaster");
+                if (!surface || !surface->isVisible())
+                    return false;
+                for (int x : { 7, 8, 9 }) {
+                    auto pos =
+                            surface->mapToScene({ (x + .5) * 10 + panel->property("ox").toDouble(),
+                                                  35 + panel->property("oy").toDouble() });
+                    QPoint device(qFloor(pos.x() * dpr), qFloor(pos.y() * dpr));
+                    if (!frame.valid(device)
+                        || (frame.pixel(device) == 0xff35cba4) != (x < (heat ? 8 : 9)))
+                        return false;
+                }
+            }
+            return true;
+        }))
+        return 73;
+    // At distance one the preceding byte can be another pixel, another
+    // channel of this pixel, or the filter marker at the start of the row.
+    panel->setProperty("scaleFactor", 24.0);
+    panel->setProperty("cx", .5);
+    auto copyArrow = [&](int x, int channel, bool arrow, bool marker) {
+        controller.pin(x, 1, channel);
+        return untilRendered([&] {
+            auto p = controller.point();
+            if (controller.resolving() || p["distance"].toInt() != 1
+                || p["copyMarker"].toBool() != marker)
+                return false;
+            auto *caption = panel->findChild<QQuickItem *>("pngDependency");
+            if (!caption || !caption->isVisible()
+                || caption->property("text").toString().contains("filter marker @ 161") != marker)
+                return false;
+            auto frame = quick->grabWindow();
+            auto dpr = quick->devicePixelRatio();
+            for (bool heat : { false, true }) {
+                auto *surface = panel->findChild<QQuickItem *>(heat ? "pngHeat" : "pngRaster");
+                if (!surface || !surface->isVisible())
+                    return false;
+                auto origin = surface->mapToScene({ panel->property("ox").toDouble(),
+                                                    panel->property("oy").toDouble() + 24 });
+                bool pink = false;
+                for (int i = 0; i < 48; ++i)
+                    for (int j = 0; j < 24; ++j) {
+                        QPoint pos(qFloor((origin.x() + i + .5) * dpr),
+                                   qFloor((origin.y() + j + .5) * dpr));
+                        if (!frame.valid(pos))
+                            return false;
+                        pink |= frame.pixel(pos) == 0xffff88bd;
+                    }
+                if (pink != arrow)
+                    return false;
+            }
+            return true;
+        });
+    };
+    if (!copyArrow(1, 0, true, false) || !copyArrow(0, 0, false, true)
+        || controller.point()["at"].toInt() != 162 || controller.point().contains("copyX")
+        || !copyArrow(0, 1, false, false))
+        return 87;
+    controller.pin(39, 3, 3);
+    if (!resolve() || controller.point()["distance"].toInt() != 1)
+        return 46;
+    auto first = controller.point()["parts"].toList().front().toMap()["at"].toInt();
+    window.setProperty("showBytes", true);
+    if (!narrowFileView())
+        return 47;
+    controller.hit(false, first / 64, first / 8 % 8, first % 8);
+    if (!resolve() || controller.point()["at"].toInt() != 518)
+        return 48;
+    window.setProperty("showBytes", false);
+    pause();
+    panel = window.findChild<QObject *>("pngInspector");
+    if (!panel || !QMetaObject::invokeMethod(panel, "back") || !resolve()
+        || controller.point()["x"].toInt() != 39 || controller.point()["y"].toInt() != 3
+        || controller.point()["channel"].toInt() != 3 || !controller.breadcrumb().isEmpty())
+        return 49;
+
+    // Four different colors meet at each tile boundary. Check the actual
+    // rendered raster before and after a pan, including a resized viewport.
+    QImage pattern(1280, 960, QImage::Format_RGB32);
+    for (int y = 0; y < pattern.height(); ++y)
+        for (int x = 0; x < pattern.width(); ++x)
+            pattern.setPixel(x, y, qRgb((x & 1) * 255, (y & 1) * 255, 170));
+    auto path = directory.filePath("adjacent.png");
+    if (!pattern.save(path))
+        return 50;
+    quick->resize(2050, 1200);
+    controller.open(QUrl::fromLocalFile(path));
+    if (!resolve())
+        return 51;
+    panel = window.findChild<QObject *>("pngInspector");
+    if (!panel || !panel->setProperty("scaleFactor", 1.0))
+        return 52;
+    auto rendered = [&] {
+        if (controller.resolving())
+            return false;
+        auto *surface = panel->findChild<QQuickItem *>("pngRaster");
+        auto point = controller.point();
+        if (!surface || point["tw"].toInt() <= 512 || point["th"].toInt() <= 512
+            || point["step"].toInt() != 1 || point["tx"].toInt() != -panel->property("ox").toInt()
+            || point["ty"].toInt() != -panel->property("oy").toInt())
+            return false;
+        auto frame = quick->grabWindow();
+        auto dpr = quick->devicePixelRatio();
+        for (int j : { 511, 512 })
+            for (int i : { 511, 512 }) {
+                int x = point["tx"].toInt() + i;
+                int y = point["ty"].toInt() + j;
+                auto pos = surface->mapToScene({ x + .5 + panel->property("ox").toDouble(),
+                                                 y + .5 + panel->property("oy").toDouble() });
+                QPoint device(qFloor(pos.x() * dpr), qFloor(pos.y() * dpr));
+                if (!frame.valid(device) || frame.pixel(device) != pattern.pixel(x, y))
+                    return false;
+            }
+        return true;
+    };
+    if (!untilRendered(rendered))
+        return 53;
+    auto tx = controller.point()["tx"];
+    panel->setProperty("cx", 712);
+    panel->setProperty("cy", 552);
+    quick->resize(1910, 1130);
+    if (!untilRendered([&] { return controller.point()["tx"] != tx && rendered(); }))
+        return 54;
+    // Escape while a multi-tile pan is pending must still deliver this frame,
+    // even if the same bounds are requested again by the debounce timer.
+    controller.pin(712, 552);
+    if (!resolve())
+        return 62;
+    panel->setProperty("cx", 550);
+    if (!QMetaObject::invokeMethod(panel, "refresh") || !controller.resolving())
+        return 63;
+    controller.unpin();
+    if (!untilRendered(rendered) || controller.point()["pinned"].toBool())
+        return 64;
+
+    unit = panel->findChild<QObject *>("pngUnit");
+    if (!unit || !unit->setProperty("currentIndex", 1))
+        return 65;
+    auto visible = [&](int x, int y) {
+        auto *surface = panel->findChild<QQuickItem *>("pngRaster");
+        const auto point = controller.point();
+        double sx = panel->property("ox").toDouble() + x;
+        double sy = panel->property("oy").toDouble() + y;
+        return surface && !controller.resolving() && point["pinned"].toBool()
+                && point["x"].toInt() == x && point["y"].toInt() == y && sx >= 0
+                && sx + 1 <= surface->width() && sy >= 0 && sy + 1 <= surface->height()
+                && x >= point["tx"].toInt() && x < point["tx"].toInt() + point["tw"].toInt()
+                && y >= point["ty"].toInt() && y < point["ty"].toInt() + point["th"].toInt();
+    };
+    if (!QMetaObject::invokeMethod(panel, "advance", Q_ARG(int, 0))
+        || !untilRendered([&] { return visible(0, 0); }))
+        return 66;
+    // An ordinary manual pan can move the pin out of view. A subsequent
+    // history jump, even to the same coordinate, must bring it back.
+    panel->setProperty("cx", 720);
+    panel->setProperty("cy", 552);
+    if (!untilRendered([&] {
+            return !controller.resolving() && controller.point()["tx"].toInt() > 0
+                    && panel->property("ox").toDouble() < 0;
+        }))
+        return 67;
+    controller.locate(int(Locate::Filtered), 1);
+    if (!untilRendered([&] { return visible(0, 0); }))
+        return 68;
+    controller.hit(true, (1280 * 200 * 3 - 1) / 8, 7);
+    if (!untilRendered([&] { return visible(1279, 199); }))
+        return 69;
+    quick->resize(1300, 820);
     for (auto format : { Format::Zip, Format::SevenZip, Format::Tar }) {
         auto wire = vectorBytes(format == Format::Zip                ? "two.zip"
                                         : format == Format::SevenZip ? "copy.7z"

@@ -124,6 +124,22 @@ namespace {
 protocol::Writer message;
 }
 extern "C" {
+EMSCRIPTEN_KEEPALIVE unsigned pngQuery(const Byte *bytes, size_t size)
+{
+    if (!current || !current->pngData || size > 128)
+        return 0;
+    protocol::Reader reader{ std::span(bytes, size) };
+    PngQuery q;
+    protocol::query(reader, q);
+    if (!reader.done())
+        return 0;
+    auto reply = explainPng(*current->pngData, q, StopToken{ cancelled });
+    if (cancelled())
+        return 0;
+    message.bytes.clear();
+    protocol::pngReply(message, reply);
+    return message.bytes.size();
+}
 EMSCRIPTEN_KEEPALIVE const Byte *address()
 {
     return message.bytes.data();

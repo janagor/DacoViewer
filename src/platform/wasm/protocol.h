@@ -1,6 +1,6 @@
 #ifndef DACOVIEWER_PROTOCOL_H
 #define DACOVIEWER_PROTOCOL_H
-#include <dacoviewer/analysis.h>
+#include <dacoviewer/png.h>
 #include <cstring>
 #include <type_traits>
 
@@ -8,7 +8,7 @@
 namespace dacoviewer::protocol {
 constexpr size_t maxBytes = 65536;
 constexpr unsigned batchSize = 32;
-enum class Type : uint8_t { Header, Records, Preview, Complete, Page };
+enum class Type : uint8_t { Header, Records, Preview, Complete, Page, PngPart, PngEnd };
 struct Writer
 {
     Bytes bytes;
@@ -31,7 +31,7 @@ struct Writer
         (scalar(values), ...);
     }
     template <typename T>
-    void string(const T &value)
+    void string(const T &value, size_t = 0)
     {
         scalar(uint32_t(value.size()));
         raw(value.data(), value.size());
@@ -58,11 +58,14 @@ struct Reader
         (scalar(values), ...);
     }
     template <typename T>
-    void string(T &value)
+    void string(T &value, size_t limit = 0)
     {
         uint32_t size = 0;
         scalar(size);
-        if (size > (std::is_same_v<T, Bytes> ? 112 * 112 * 4 : 512) || size > bytes.size()) {
+        if (size > (limit ? limit
+                            : std::is_same_v<T, Bytes> ? 112 * 112 * 4
+                                                       : 512)
+            || size > bytes.size()) {
             ok = false;
             return;
         }
@@ -93,6 +96,19 @@ void header(IO &io, Analysis &a)
         for (auto &value : h->frequency)
             io(value);
     }
+    unsigned png = bool(a.png);
+    io(png);
+    if (png) {
+        if (!a.png)
+            a.png = std::make_shared<PngSummary>();
+        auto &s = *a.png;
+        io(s.depth, s.channels, s.indexed, s.adam, s.raster, s.filtered, s.zlib, s.rows, s.tokens,
+           s.blocks, s.chunks);
+        for (auto &v : s.filters)
+            io(v);
+        for (auto &v : s.types)
+            io(v);
+    }
 }
 template <typename IO>
 void record(IO &io, Node &n)
@@ -106,6 +122,63 @@ void record(IO &io, Node &n)
     io.string(n.label);
     io.string(n.text);
     io.string(n.widths);
+}
+template <class IO>
+void query(IO &io, PngQuery &q)
+{
+    auto &p = q.pixel;
+    io(q.generation, q.run, q.request, p.x, p.y, p.channel, p.byte, q.locate, q.at, q.left, q.top,
+       q.width, q.height, q.step, q.groupWidth, q.groupHeight);
+}
+template <class IO>
+void pngReply(IO &io, PngReply &r)
+{
+    auto &p = r.pixel;
+    io(r.generation, r.run, r.request, p.x, p.y, p.channel, p.byte, r.sample, r.rgba, r.shift,
+       r.padding, r.pass, r.col, r.line, r.dx, r.dy, r.distance, r.row, r.marker, r.filtered,
+       r.raster, r.filter, r.left, r.above, r.corner, r.prediction, r.residual, r.result,
+       r.adaptive, r.isMarker, r.replayed, r.sequence);
+    for (auto &v : r.scores)
+        io(v);
+    io.string(r.colors);
+    io.string(r.construction, 32768);
+    io.string(r.ribbon);
+    io.string(r.error);
+    for (auto &v : r.widths)
+        io.string(v);
+    auto token = [&](Instruction &t) {
+        io(t.number, t.sequence, t.block, t.output.begin, t.output.end, t.bits.begin, t.bits.end,
+           t.code.begin, t.code.end, t.distanceCode.begin, t.distanceCode.end, t.distance, t.symbol,
+           t.distanceSymbol);
+    };
+    token(r.token);
+    auto &c = r.copied;
+    io(c.x, c.y, c.channel, c.byte, r.copiedMarker, r.historyStart);
+    io.string(r.history, 32768);
+    auto vector = [&](auto &v, unsigned limit, auto item) {
+        unsigned n = unsigned(v.size());
+        io(n);
+        if constexpr (std::is_same_v<IO, Reader>) {
+            if (n > limit) {
+                io.ok = false;
+                return;
+            }
+            v.resize(n);
+        }
+        for (auto &entry : v)
+            item(entry);
+    };
+    auto span = [&](Range &v) { io(v.begin, v.end); };
+    vector(r.fragments, 16, span);
+    vector(r.intervals, 448, span);
+    vector(r.scan, 96, [&](ScanByte &v) { io(v.at, v.row, v.value, v.channel, v.byte, v.marker); });
+    vector(r.tokens, 25, token);
+    vector(r.blocks, 25, [&](Block &v) {
+        io(v.number, v.bits.begin, v.bits.end, v.output.begin, v.output.end, v.type);
+    });
+    auto &t = r.tile;
+    io(t.left, t.top, t.width, t.height, t.step);
+    io.string(t.data, 512 * 512 * t.stride);
 }
 } // namespace dacoviewer::protocol
 #endif

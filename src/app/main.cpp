@@ -15,6 +15,13 @@ int main(int argc, char **argv)
     auto *session = engine.rootObjects().first()->findChild<dacoviewer::Controller *>("session");
     if (!session)
         return 2;
+#ifdef DACOVIEWER_PNG_BENCHMARK
+    if (argc == 3 && app.arguments().at(1) == "--benchmark-png") {
+        extern int benchmarkPng(dacoviewer::Controller &, QQuickWindow &, const QString &);
+        return benchmarkPng(*session, *qobject_cast<QQuickWindow *>(engine.rootObjects().first()),
+                            app.arguments().at(2));
+    }
+#endif
 #ifdef DACOVIEWER_TEST_GUI
     if (app.arguments().contains("--test-viewer")) {
         extern int exerciseViewer(dacoviewer::Controller &, QObject &);

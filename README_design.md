@@ -109,8 +109,8 @@ In the browser, a child read failure returns that snapshot to Qt and
 keeps the file available for another **Inspect selection** attempt.
 A failed initial read or page request still closes the file session.
 Child records use at most half the remaining slots before translation.
-With zero or one remaining slot, the trace limit message explains why
-no child records appear.
+With zero or one remaining slot, ZIP reports the missing child trace.
+PNG can replay the selected instruction independently of tree retention.
 Split fields become physical fragments, omitting any exact output claim
 for an individual fragment. PNG filtered scanline
 bytes have no direct output link to the reconstructed samples.
@@ -123,3 +123,49 @@ the selection and raw decoder parameters. Wire offsets remain binary 64-bit valu
 crosses the JavaScript boundary as two 32-bit words.
 Thumbnail dimensions and byte counts are checked on receipt. The worker
 retains a single active request and a coalesced pending request.
+
+### PNG coordinates and worker ownership
+
+The decoder validates the PNG before publishing a pixel workspace. An
+IDAT source reads across successive nonempty bodies using their logical
+bit starts. The public zlib observer records output intervals and symbol
+spans before nested translation splits wire records across physical
+chunks. Each fragment has the original sequence and the enclosing chunk
+as parent when that record fits. The map reserves space for the nonempty
+body ranges, logical starts and temporary parent IDs before the chunk tree
+is populated. Reverse navigation uses the worker map even if the tree
+omits the clicked fragment. The independent index maps a filtered interval
+to one token. Only the complete set of fragments establishes the exact
+instruction.
+
+At most seven pass descriptors map image coordinates to scanlines. The
+worker unfilters the inflated buffer in place and compares each sample
+with the canonical decoder raster. Keeping the original pass padding
+allows exact residual recovery by subtraction. Predictor lookup and
+adaptive estimates operate on bytes. Palette lookup, transparency and
+display scaling happen after extraction.
+
+The source generation remains stable across experiments. Each run has a
+fresh worker generation and each query a fresh serial number. Replies
+must match all three. PNG message version 1 uses binary 64-bit fields
+inside the version 2 worker envelope. Credit limits each transfer to a
+64 KiB fragment, with an aggregate 3 MiB reply ceiling. New queries
+replace queued work. File pages remain available while a PNG query is
+pending. The Wasm bridge can queue four pages and one PNG fragment.
+The native worker uses a separate stop source for queries, and the Wasm
+worker yields between bounded steps.
+
+A replay targeting a block retains its beginning and services subsequent
+tiles for the same block. The token window for a byte-targeted replay
+may begin mid-block, so a block lookup needs its own replay.
+
+Each viewport is assembled from sequential 512 × 512 tiles. At most one
+36 MiB display buffer and one 36 MiB staging buffer hold the nine-byte
+samples. A newer request discards any unfinished frame. Both image panes
+share the completed buffer. The session owns the return coordinate and
+channel so changing views preserves the path back to a pinned pixel.
+Keyboard, pointer and channel controls use the latest requested sample,
+including its byte and group dimensions. The details panel updates only
+when the matching worker response is complete. A filter marker uses the
+first pass coordinate to position the row highlight and has no sample
+arithmetic, raster offset or color of its own.

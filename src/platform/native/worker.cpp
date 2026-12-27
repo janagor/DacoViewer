@@ -1,4 +1,7 @@
 #include "worker.h"
+#ifdef DACOVIEWER_CODEC
+#  include "../../codecs/pngdata.h"
+#endif
 #include <utility>
 #include <algorithm>
 namespace dacoviewer {
@@ -18,6 +21,8 @@ void Worker::cancel()
 void Worker::stopLocked()
 {
     m_stop.request_stop();
+    m_pngStop.request_stop();
+    m_png.reset();
     m_job.reset();
     m_requests.clear();
     m_results.clear();
@@ -30,6 +35,16 @@ void Worker::open(Job job)
     m_stop = std::stop_source();
     m_generation = job.generation;
     m_job = std::move(job);
+    m_wake.notify_all();
+}
+void Worker::png(PngQuery query)
+{
+    std::lock_guard lock(m_mutex);
+    if (m_stop.stop_requested() || query.run != m_generation)
+        return;
+    m_pngStop.request_stop();
+    m_pngStop = std::stop_source();
+    m_png = query;
     m_wake.notify_all();
 }
 bool Worker::page(Offset generation, Offset offset)
@@ -96,27 +111,78 @@ void Worker::run(std::stop_token shutdown)
 {
     std::unique_ptr<Source> source;
     Offset generation = 0;
+    std::shared_ptr<PngData> original, active;
+    [[maybe_unused]] Offset sourceId = 0;
     while (!shutdown.stop_requested()) {
         std::unique_lock lock(m_mutex);
-        m_wake.wait(lock, shutdown, [this] { return m_release || m_job || !m_requests.empty(); });
+        m_wake.wait(lock, shutdown,
+                    [this] { return m_release || m_job || m_png || !m_requests.empty(); });
         if (shutdown.stop_requested())
             return;
         if (std::exchange(m_release, false)) {
             lock.unlock();
             source.reset();
+            original.reset();
+            active.reset();
             generation = 0;
             continue;
         }
         auto stop = m_stop.get_token();
         auto job = std::exchange(m_job, { });
         std::pair<Offset, Offset> request{ };
-        if (!job) {
+        auto query = job ? std::nullopt : std::exchange(m_png, { });
+        auto pngStop = m_pngStop.get_token();
+        if (!job && !query) {
             request = m_requests.front();
             m_requests.pop_front();
         }
         lock.unlock();
         try {
+            if (query) {
+#ifdef DACOVIEWER_CODEC
+                if (active && query->generation == sourceId && query->run == generation) {
+                    auto reply = explainPng(*active, *query, pngStop);
+                    if (original && active != original && reply.error.empty() && !reply.isMarker
+                        && query->locate != Locate::Hover && !pngStop.stop_requested()) {
+                        auto reference = *query;
+                        reference.locate = Locate::Hover;
+                        reference.pixel = reply.pixel;
+                        auto prior = explainPng(*original, reference, pngStop);
+                        reply.colors += (reply.colors.empty() ? "" : " · ")
+                                + std::string("Original at this coordinate · filter ")
+                                + std::to_string(prior.filter) + " · residual "
+                                + std::to_string(prior.residual) + " · same sample "
+                                + std::to_string(prior.sample);
+                    }
+                    publish(std::move(reply), pngStop);
+                }
+#endif
+                continue;
+            }
             if (job) {
+#ifdef DACOVIEWER_CODEC
+                if (job->pngFilter >= -1 && original) {
+                    generation = job->generation;
+                    active.reset();
+                    source.reset();
+                    if (job->pngFilter >= 0) {
+                        Bytes file;
+                        double ms = 0;
+                        auto candidate = encodePng(*original, unsigned(job->pngFilter), job->limits,
+                                                   stop, generation, file, ms);
+                        active = std::move(candidate.pngData);
+                        source = std::make_unique<Memory>(std::move(file));
+                        transfer(std::move(candidate), stop);
+                        continue;
+                    }
+                    source = std::make_unique<Memory>(original->wire);
+                    original.reset();
+                } else {
+                    sourceId = job->generation;
+                    original.reset();
+                    active.reset();
+                }
+#endif
                 if (job->replayGeneration
                     && (generation != job->replayGeneration || !source || !source->valid())) {
                     generation = job->generation;
@@ -125,7 +191,7 @@ void Worker::run(std::stop_token shutdown)
                 generation = job->generation;
                 if (!job->candidate.empty())
                     source = std::make_unique<Memory>(std::move(job->candidate));
-                else if (!job->replayGeneration)
+                else if (!job->replayGeneration && job->pngFilter == -2)
                     source = openFile(job->path);
                 if (!source) {
                     auto error = std::make_shared<Analysis>();
@@ -142,10 +208,10 @@ void Worker::run(std::stop_token shutdown)
                 Comparison report{ generation, { } };
                 if (source->size() > 1u << 20)
                     throw std::runtime_error("Comparison input exceeds 1 MiB");
-                Bytes original(size_t(source->size()));
-                if (source->read(0, original).status != ReadStatus::Ready)
+                Bytes inputBytes(size_t(source->size()));
+                if (source->read(0, inputBytes).status != ReadStatus::Ready)
                     throw std::runtime_error("Comparison read failed");
-                Memory input(std::move(original));
+                Memory input(std::move(inputBytes));
                 for (auto block : { 4096u, 32768u })
                     for (auto format : { Format::Drl, Format::Zlib }) {
                         if (stop.stop_requested())
@@ -166,6 +232,8 @@ void Worker::run(std::stop_token shutdown)
                 continue;
             if (job) {
                 auto analysis = analyze(*source, job->format, job->limits, stop, generation);
+                active = std::move(analysis.pngData);
+                original = active;
                 transfer(std::move(analysis), stop);
             }
         } catch (const std::exception &error) {

@@ -24,11 +24,21 @@ function page(file, id, offset) {
     if (bytes.length !== Math.min(file.size-offset, 65536)) throw new Error("Short read");
     send(id,5,bytes,offset);
 }
+let png = null;
+function pngPart(module, id, request) {
+    if (!png || generation !== id || png.request !== request || !png.left) return;
+    const count = Math.min(65536, png.left);
+    const bytes = module.HEAPU8.slice(png.ptr, png.ptr + count);
+    png.ptr += count;
+    png.left -= count;
+    postMessage({type:"batch", version:protocol, pngVersion:1, id, request, kind:png.left ? 6 : 7, bytes}, [bytes.buffer]);
+}
 let running = false;
 let pending = null;
 
 function release(module) {
     generation = "";
+    png = null;
     pending = null;
     nextPacket = -1;
     module.cancelled = true;
@@ -52,6 +62,23 @@ async function drain(module) {
             const job = pending;
             pending = null;
             module.cancelled = false;
+            if (job.type === "png") {
+                const ptr = module._malloc(job.bytes.length);
+                try {
+                    module.HEAPU8.set(job.bytes,ptr);
+                    const left = await module.ccall("pngQuery","number",["number","number"],
+                                                    [ptr,job.bytes.length],{async:true});
+                    if (generation !== job.id || module.cancelled) continue;
+                    if (!left || left > 3*1024*1024) throw new Error("Invalid PNG reply");
+                    png = {request:job.request, ptr:module._address(), left};
+                    pngPart(module,job.id,job.request);
+                } catch (error) {
+                    sessionError(module,job.id,"png");
+                } finally {
+                    module._free(ptr);
+                }
+                continue;
+            }
             module.file = job.file;
             module.copied = 0;
             module.readFailed = false;
@@ -99,11 +126,23 @@ onmessage = async ({ data }) => {
         return;
     }
     if (data.type === "credit" && !running) advance(module,data.id);
-    if (data.type === "page" && module.file && !pending) {
+    // PNG queries never replace the File. Keep serving its pages while a
+    // superseded query yields so ByteRows can release its request slots.
+    if (data.type === "page" && module.file && (!pending || pending.type === "png")) {
         try { page(module.file,data.id,data.offset); }
         catch (error) { sessionError(module, data.id, "read"); }
     }
+    if (generation && data.id === generation && data.pngVersion === 1 && typeof data.request === "string") {
+        if (data.type === "pngCredit") pngPart(module,data.id,data.request);
+        if (data.type === "png" && data.bytes instanceof Uint8Array && data.bytes.length<=128 && nextPacket<0) {
+            png = null;
+            module.cancelled=true;
+            pending=data;
+            await drain(module);
+        }
+    }
     if (data.type === "open") {
+        png = null;
         if (!data.id) return;
         generation = data.id;
         if (!(data.file instanceof File) || typeof FileReaderSync !== "function") {

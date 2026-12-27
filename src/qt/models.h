@@ -36,6 +36,7 @@ public:
     void accept(PageReply reply);
     void retryPages();
     void select(const Node *node);
+    void fragments(std::vector<Range> spans);
     int rowCount(const QModelIndex &parent = { }) const override;
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
@@ -51,6 +52,7 @@ private:
     Snapshot m_snapshot;
     std::map<Offset, Bytes> m_cache;
     mutable QSet<quint64> m_requested;
+    std::vector<Range> m_fragments;
     const Node *m_selection = nullptr;
 };
 } // namespace dacoviewer

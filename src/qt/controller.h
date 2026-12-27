@@ -33,6 +33,28 @@ class Controller : public QObject
     Q_PROPERTY(QVariantMap plainStats READ plainStats NOTIFY changed)
 public:
     Controller();
+    Q_PROPERTY(QVariantMap png READ png NOTIFY changed)
+    Q_PROPERTY(QVariantMap point READ point NOTIFY pointChanged)
+    Q_PROPERTY(QVariantMap sampleCursor READ sampleCursor NOTIFY cursorChanged)
+    QVariantMap sampleCursor() const;
+    Q_PROPERTY(QVariantMap breadcrumb READ breadcrumb NOTIFY pointChanged)
+    QVariantMap breadcrumb() const;
+    Q_INVOKABLE void followPixel(int x, int y);
+    Q_PROPERTY(QString hoverText READ hoverText NOTIFY hoverChanged)
+    Q_PROPERTY(bool resolving READ resolving NOTIFY resolvingChanged)
+    QVariantMap png() const;
+    QVariantMap point() const { return m_point; }
+    QString hoverText() const { return m_hoverText; }
+    bool resolving() const { return m_resolving; }
+    Q_INVOKABLE void pin(int x, int y, int channel = 0, int byte = 0, int width = 1,
+                         int height = 1);
+    Q_INVOKABLE void hover(int x, int y);
+    Q_INVOKABLE void viewport(int left, int top, int width, int height, int step);
+    Q_INVOKABLE void locate(int by, int at);
+    Q_INVOKABLE void unpin();
+    Q_INVOKABLE void pngRun(int filter);
+    Q_INVOKABLE QString history(int index) const;
+    Q_INVOKABLE QStringList codes(int alphabet, QString find) const;
     QAbstractItemModel *structure() { return &m_tree; }
     QAbstractItemModel *input() { return &m_input; }
     QAbstractItemModel *output() { return &m_output; }
@@ -93,10 +115,34 @@ public:
 signals:
     void changed();
     void selected();
+    void pointChanged();
+    void cursorChanged();
+    void resolvingChanged();
+    void hoverChanged();
+    void pinned();
+    void revealPixel(int x, int y);
     void scroll(int inputRow, int outputRow);
 
 private:
     void poll();
+    void submit();
+    void requestTile();
+    void remember();
+    void navigate(Locate by, Offset at);
+    void acceptPng(PngReply reply);
+    void resetPoint();
+    PngQuery m_query;
+    PngReply m_reply;
+    Offset m_serial = 0, m_hoverId = 0;
+    int m_filter = -1;
+    QString m_originalStats;
+    QVariantMap m_point;
+    std::optional<Pixel> m_breadcrumb;
+    QByteArray m_viewport;
+    unsigned m_tileX = 0, m_tileY = 0;
+    bool m_replayed = false;
+    QString m_hoverText;
+    bool m_resolving = false, m_pinned = false, m_reveal = false;
     void clear();
     void buildIndex();
     struct Entry

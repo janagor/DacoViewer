@@ -2,6 +2,7 @@
 #define DACOVIEWER_ANALYSIS_H
 #include <dacoviewer/cursor.h>
 #include <deque>
+#include <memory>
 #include <array>
 #include <dacoviewer/stop.h>
 #include <string>
@@ -86,6 +87,9 @@ struct Node
     std::string text{ };
 };
 
+struct PngData;
+struct PngSummary;
+struct PngTrace;
 struct Limits
 {
     Offset input = 32ULL << 20, output = 64ULL << 20;
@@ -98,6 +102,7 @@ struct Limits
     unsigned unit = 0;
     unsigned dictionary = 0, lc = 3, lp = 0, pb = 2;
     Offset rawSize = UINT64_MAX;
+    PngTrace *pngTrace = nullptr; // Internal, synchronous IDAT observer.
 };
 
 struct Analysis
@@ -110,6 +115,10 @@ struct Analysis
     std::string description;
     unsigned width = 0, height = 0, thumbWidth = 0, thumbHeight = 0;
     Bytes thumbnail;
+    std::shared_ptr<PngSummary> png;
+    // Private to the analyzing worker. Never sent to a GUI snapshot.
+    std::shared_ptr<PngData> pngData;
+    double encodingMs = 0;
     std::optional<Offset> errorBit;
     std::deque<Node> nodes;
     struct Restart
@@ -126,6 +135,7 @@ struct Analysis
     int code = 0, field = 0;
     // The owning worker may retry the trace against a retained parent.
     bool childReadFailed = false;
+    size_t remainingMetadata(const Limits &limits) const;
     size_t remainingRecords(const Limits &limits, size_t extra = 0) const;
     void omit(Offset sequence, Offset count = 1);
     Offset add(Node node, const Limits &limits);

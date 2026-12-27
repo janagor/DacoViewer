@@ -1,6 +1,7 @@
 #include "worker.h"
 #include "protocol.h"
 #include <emscripten.h>
+#include <algorithm>
 namespace dacoviewer {
 extern "C" EMSCRIPTEN_KEEPALIVE void viewerPoll(Worker *worker)
 {
@@ -36,7 +37,9 @@ EM_JS(void, startWorker, (Worker *owner,unsigned capabilities), {
                 return;
             }
             if(data.type==="batch" && bridge.id===data.id){
-                if(bridge.queue.length>=4 || !(data.bytes instanceof Uint8Array) || data.bytes.length>65536){
+                if(data.kind>=6 && (data.pngVersion!==1 || data.request!==bridge.pngRequest)) return;
+                // Up to four ByteRows pages and one credit-controlled PNG packet.
+                if(bridge.queue.length>=5 || !(data.bytes instanceof Uint8Array) || data.bytes.length>65536){
                     bridge.state=-1;
                     return;
                 }
@@ -127,6 +130,8 @@ EM_JS(int,receive,(Byte* target,unsigned *size,double *offset),{
     HEAPU8.set(data.bytes,target);
     HEAPU32[size>>2]=data.bytes.length;
     HEAPF64[offset>>3]=data.offset;
+    if(data.kind===6)
+        bridge.worker.postMessage({type:"pngCredit",id:bridge.id,version:2,pngVersion:1,request:data.request});
     if(data.kind>0 && data.kind<4)
         bridge.worker.postMessage({type:"credit",id:bridge.id,version:2});
     return data.kind;
@@ -136,6 +141,24 @@ EM_JS(void,request,(double offset),{
  bridge.worker.postMessage({type:"page",id:bridge.id,version:2,offset});
 });
 // clang-format on
+void Worker::png(PngQuery q)
+{
+    if (q.run != m_generation)
+        return;
+    protocol::Writer writer;
+    protocol::query(writer, q);
+    m_png.clear();
+    auto requestId = std::to_string(q.request);
+    // clang-format off
+    EM_ASM({
+        const bridge=Module.viewer;
+        bridge.pngRequest=UTF8ToString($0);
+        bridge.queue=bridge.queue.filter(item=>item.kind<6);
+        const bytes=HEAPU8.slice($1,$1+$2);
+        bridge.worker.postMessage({type:"png",version:2,pngVersion:1,id:bridge.id,request:bridge.pngRequest,bytes},[bytes.buffer]);
+    },requestId.c_str(),writer.bytes.data(),writer.bytes.size());
+    // clang-format on
+}
 bool Worker::page(Offset generation, Offset offset)
 {
     if (generation != m_generation || offset > 9007199254740991ULL)
@@ -170,6 +193,27 @@ std::optional<Reply> Worker::poll()
         return Reply{ Snapshot(error) };
     };
     switch (protocol::Type(kind - 1)) {
+    case protocol::Type::PngPart:
+    case protocol::Type::PngEnd: {
+        if (m_png.size() + size > 3u << 20)
+            return failure();
+        m_png.insert(m_png.end(), bytes.begin(), bytes.end());
+        if (kind == int(protocol::Type::PngPart) + 1)
+            break;
+        protocol::Reader packet{ m_png };
+        PngReply result;
+        protocol::pngReply(packet, result);
+        auto &tile = result.tile;
+        if (!packet.done()
+            || (result.blockOnly() && std::ranges::find(result.blocks, result.token.block,
+                                                       &Block::number) == result.blocks.end())
+            || tile.width > 2048 || tile.height > 2048
+            || tile.width * tile.height > 512 * 512 || !tile.step
+            || tile.data.size() != tile.width * tile.height * tile.stride || result.filter > 4
+            || result.adaptive > 4 || result.pixel.channel >= 4)
+            return failure();
+        return Reply{ std::move(result) };
+    }
     case protocol::Type::Page:
         if (!(offset >= 0 && offset <= 9007199254740991.0))
             return failure();

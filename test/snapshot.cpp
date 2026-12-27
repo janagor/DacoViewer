@@ -1,4 +1,4 @@
-#include <dacoviewer/analysis.h>
+#include <dacoviewer/png.h>
 #include <charconv>
 #include "vectors.h"
 #include "sparse.h"
@@ -48,6 +48,19 @@ constexpr Fixture corpus[] = {
 } // namespace
 int main()
 {
+    Memory worked(vectorBytes("worked.png"));
+    auto png = analyze(worked);
+    if (!png.pngData)
+        return 7;
+    PngQuery q;
+    q.pixel = { 1, 1 };
+    auto r = explainPng(*png.pngData, q);
+    if (r.sample != 120 || r.prediction != 110 || r.residual != 10 || r.filtered != 11
+        || r.token.bits != Range{ 107, 115 }
+        || r.fragments != std::vector<Range>{ { 1683, 1688 }, { 1784, 1787 } })
+        return 8;
+    std::cout << "worked.png (1,1) R=120 prediction=110 residual=10 IDAT=107-115 "
+                 "file=1683-1688,1784-1787\n";
     for (auto format : { Format::Zip, Format::Tiff }) {
         Sparse source(format);
         Limits limits;

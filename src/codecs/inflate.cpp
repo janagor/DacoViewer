@@ -1,4 +1,5 @@
 #include "collector.h"
+#include "pngdata.h"
 #include "driver.h"
 #include <dacoexec/deflate_decoder.hpp>
 #include <dacoexec/zlib_decoder.hpp>
@@ -118,10 +119,18 @@ void inflate(Source &source, Analysis &a, const Limits &limits, StopToken stop)
               // Replay skips early events after translation. Keep walking past
               // those until either retention bound is actually reached.
               const auto remaining = a.remainingRecords(limits);
-              collector->remaining = limits.detailFrom && remaining ? SIZE_MAX : remaining;
+              collector->remaining =
+                      (limits.detailFrom && remaining) || limits.pngTrace ? SIZE_MAX : remaining;
               auto result = codec->step(input, final, output, std::min(quota, 16u), *collector);
-              for (size_t i = 0; i < collector->count; ++i)
-                  translator.append(collector->entries[i].event, a, limits);
+              for (size_t i = 0; i < collector->count; ++i) {
+                  auto &event = collector->entries[i].event;
+                  if (limits.pngTrace)
+                      limits.pngTrace->append(event);
+                  if (!limits.pngTrace || a.remainingRecords(limits))
+                      translator.append(event, a, limits);
+                  else
+                      a.omit(event.sequence_);
+              }
               return result;
           });
     auto observation = codec->observation();

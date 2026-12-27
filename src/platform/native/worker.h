@@ -17,6 +17,7 @@ public:
     ~Worker();
     void open(Job job);
     void cancel();
+    void png(PngQuery query);
     bool page(Offset generation, Offset offset);
     std::optional<Reply> poll();
     size_t pendingRecords()
@@ -40,7 +41,8 @@ private:
     void transfer(Analysis analysis, std::stop_token stop);
     std::mutex m_mutex;
     std::condition_variable_any m_wake;
-    std::stop_source m_stop;
+    std::stop_source m_stop, m_pngStop;
+    std::optional<PngQuery> m_png;
     std::optional<Job> m_job;
     std::deque<std::pair<Offset, Offset>> m_requests;
     std::deque<Message> m_results;

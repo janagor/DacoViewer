@@ -78,5 +78,52 @@ inline Bytes vectorBytes(std::string_view name)
         }
     return bytes;
 }
+// Single stored block of zeros (one filter byte and a gray scanline).
+// Every zlib byte occupies a separate IDAT to exhaust tree retention.
+inline Bytes fragmentedPng(unsigned chunks)
+{
+    auto length = chunks - 11;
+    auto width = length - 1;
+    Bytes wire;
+    wire.reserve(45 + chunks * 13);
+    auto integer = [&](unsigned n) {
+        for (auto shift : { 24, 16, 8, 0 })
+            wire.push_back(Byte((n >> shift) & 255));
+    };
+    integer(0x89504e47);
+    integer(0x0d0a1a0a);
+    auto checksum = [&](size_t n) {
+        unsigned crc = ~0u;
+        for (auto byte : std::span(wire).last(n)) {
+            crc ^= std::to_integer<unsigned>(byte);
+            for (int bit = 0; bit < 8; ++bit)
+                crc = (crc >> 1) ^ ((crc & 1) ? 0xedb88320u : 0u);
+        }
+        integer(~crc);
+    };
+    integer(13);
+    integer(0x49484452);
+    integer(width);
+    integer(1);
+    wire.push_back(Byte{ 8 });
+    integer(0);
+    checksum(17);
+    auto fragment = [&](unsigned byte) {
+        integer(1);
+        integer(0x49444154);
+        wire.push_back(Byte(byte & 255));
+        checksum(5);
+    };
+    for (auto n : { 0x78u, 1u, 1u, length, length >> 8, ~length, ~length >> 8 })
+        fragment(n);
+    for (unsigned i = 0; i < length; ++i)
+        fragment(0);
+    for (auto n : { (length % 65521) >> 8, length % 65521, 0u, 1u })
+        fragment(n);
+    integer(0);
+    integer(0x49454e44);
+    checksum(4);
+    return wire;
+}
 } // namespace dacoviewer
 #endif

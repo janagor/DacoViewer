@@ -9,8 +9,8 @@ ApplicationWindow {
     id: root
     width: 1300
     height: 820
-    minimumWidth: 1170
-    minimumHeight: 610
+    minimumWidth: 700
+    minimumHeight: 660
     visible: true
     title: session.name ? session.name + " — DacoViewer" : "DacoViewer"
     color: "#101823"
@@ -110,10 +110,13 @@ ApplicationWindow {
             }
         }
     }
+    property bool showBytes: false
     Session {
         id: session
         objectName: "session"
         onChanged: {
+            if (!png.width)
+                root.showBytes = false;
             if (!packetCount)
                 playback.stop();
         }
@@ -150,6 +153,7 @@ ApplicationWindow {
             anchors.rightMargin: 20
             spacing: 12
             Label {
+                visible: root.width >= 950
                 text: "DacoViewer"
                 color: root.accent
                 font.pixelSize: 20
@@ -174,19 +178,25 @@ ApplicationWindow {
             }
             CheckBox {
                 text: "512 MiB"
-                visible: !session.browser
+                visible: !session.browser && root.width >= 980
                 checked: false
                 ToolTip.visible: hovered
                 ToolTip.text: "Allow 512 MiB each of input and output"
                 onToggled: session.large(checked, format.currentIndex)
             }
             Button {
+                visible: !!session.png.width
+                text: root.showBytes ? "Pixels" : "File view"
+                onClicked: root.showBytes = !root.showBytes
+            }
+            Button {
                 text: "Compare"
-                visible: !session.browser
+                visible: !session.browser && !session.png.width
                 enabled: session.canCompare || session.experiments.length > 0
                 onClicked: compareDialog.open()
             }
             Button {
+                visible: root.width >= 850
                 text: "Statistics"
                 enabled: !!session.name && !session.busy
                 onClicked: stats.open()
@@ -276,61 +286,73 @@ ApplicationWindow {
         anchors.fill: parent
         anchors.margins: 20
         spacing: 12
-        RowLayout {
+        Flickable {
+            id: tuning
+            Layout.fillWidth: true
+            Layout.preferredHeight: settings.implicitHeight + (contentWidth > width ? 16 : 0)
+            contentWidth: settings.implicitWidth
+            contentHeight: height
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            flickableDirection: Flickable.HorizontalFlick
+            ScrollBar.horizontal: ScrollBar {}
             visible: session.rawVersion(format.currentIndex) > 0
-            Label {
-                text: "Dictionary bytes"
-            }
-            SpinBox {
-                id: dictionary
-                editable: true
-                from: 4096
-                to: 16777216
-                value: 8388608
-                stepSize: 4096
-                implicitWidth: 180
-            }
             RowLayout {
-                visible: session.rawVersion(format.currentIndex) === 1
+                id: settings
                 Label {
-                    text: "lc"
+                    text: "Dictionary bytes"
                 }
                 SpinBox {
-                    id: lc
-                    from: 0
-                    to: 8
-                    value: 3
+                    id: dictionary
+                    editable: true
+                    from: 4096
+                    to: 16777216
+                    value: 8388608
+                    stepSize: 4096
+                    implicitWidth: 180
                 }
-                Label {
-                    text: "lp"
-                }
-                SpinBox {
-                    id: lp
-                    from: 0
-                    to: 4
-                }
-                Label {
-                    text: "pb"
-                }
-                SpinBox {
-                    id: pb
-                    from: 0
-                    to: 4
-                    value: 2
-                }
-                TextField {
-                    id: rawLength
-                    placeholderText: "Output size or blank"
-                    validator: IntValidator {
-                        bottom: 0
-                        top: 536870912
+                RowLayout {
+                    visible: session.rawVersion(format.currentIndex) === 1
+                    Label {
+                        text: "lc"
+                    }
+                    SpinBox {
+                        id: lc
+                        from: 0
+                        to: 8
+                        value: 3
+                    }
+                    Label {
+                        text: "lp"
+                    }
+                    SpinBox {
+                        id: lp
+                        from: 0
+                        to: 4
+                    }
+                    Label {
+                        text: "pb"
+                    }
+                    SpinBox {
+                        id: pb
+                        from: 0
+                        to: 4
+                        value: 2
+                    }
+                    TextField {
+                        id: rawLength
+                        placeholderText: "Output size or blank"
+                        validator: IntValidator {
+                            bottom: 0
+                            top: 536870912
+                        }
                     }
                 }
-            }
-            Button {
-                text: "Apply"
-                enabled: rawLength.acceptableInput || !rawLength.text || session.rawVersion(format.currentIndex) === 2
-                onClicked: session.applyRaw(format.currentIndex, dictionary.value, lc.value, lp.value, pb.value, rawLength.text)
+                Button {
+                    text: "Apply"
+                    enabled: rawLength.acceptableInput || !rawLength.text || session.rawVersion(format.currentIndex) === 2
+                    onClicked: session.applyRaw(format.currentIndex, dictionary.value, lc.value, lp.value, pb.value, rawLength.text)
+                }
             }
         }
         ProgressBar {
@@ -364,166 +386,212 @@ ApplicationWindow {
                 onClicked: session.browser ? session.pick(format.currentIndex) : picker.open()
             }
         }
-        RowLayout {
-            visible: !!session.name
-            spacing: 20
-            ColumnLayout {
-                Layout.preferredWidth: 270
-                Layout.fillHeight: true
-                Label {
-                    text: "STRUCTURE"
-                    color: root.accent
-                    font.bold: true
-                }
-                Image {
-                    id: miniature
-                    source: session.thumbnail
-                    visible: source.toString() !== ""
-                    cache: false
-                    smooth: false
-                    Layout.preferredHeight: 105
-                    Layout.fillWidth: true
-                    fillMode: Image.PreserveAspectFit
-                    ToolTip.visible: pointer.containsMouse && ToolTip.text !== ""
-                    ToolTip.text: session.pixel((pointer.mouseX - (width - paintedWidth) / 2) / paintedWidth, (pointer.mouseY - (height - paintedHeight) / 2) / paintedHeight)
-                    MouseArea {
-                        id: pointer
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        acceptedButtons: Qt.NoButton
+        Loader {
+            active: !!session.png.width && !root.showBytes
+            visible: active
+            Layout.fillHeight: true
+            Layout.fillWidth: true
+            sourceComponent: PngInspector {
+                controller: session
+                wirePane: Component {
+                    BytePane {
+                        id: ribbonPane
+                        decoded: false
+                        binary: true
+                        contentWidth: 840
+                        ScrollBar.horizontal: ScrollBar {}
+                        Component.onCompleted: {
+                            if (session.point.parts?.length)
+                                positionViewAtIndex(Math.floor(session.point.parts[0].at / 64), ListView.Center);
+                        }
+                        Connections {
+                            target: session
+                            function onScroll(inputRow: int, outputRow: int) {
+                                if (inputRow >= 0)
+                                    ribbonPane.positionViewAtIndex(inputRow, ListView.Center);
+                            }
+                        }
                     }
-                }
-                TreeView {
-                    id: tree
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    clip: true
-                    model: session.structure
-                    selectionModel: ItemSelectionModel {}
-                    keyNavigationEnabled: true
-                    ScrollBar.vertical: ScrollBar {}
-                    delegate: TreeViewDelegate {
-                        id: branch
-                        required property string nodeId
-                        implicitWidth: tree.width
-                        highlighted: session.selectedId === nodeId
-                        onClicked: session.choose(nodeId)
-                        Keys.onReturnPressed: session.choose(nodeId)
-                    }
-                    Keys.onReturnPressed: {
-                        if (currentRow >= 0)
-                            session.chooseIndex(index(currentRow, 0));
-                    }
-                }
-                Button {
-                    visible: session.canInspect
-                    text: "Inspect selection"
-                    onClicked: session.inspectUnit()
-                }
-                Label {
-                    text: session.detail
-                    textFormat: Text.PlainText
-                    Layout.fillWidth: true
-                    wrapMode: Text.Wrap
-                    lineHeight: 1.35
-                }
-                ComboBox {
-                    model: session.alternatives
-                    visible: count > 1
-                    displayText: "Overlapping field · " + currentText
-                    onActivated: session.choose(currentText)
-                    Layout.fillWidth: true
                 }
             }
-            ColumnLayout {
-                Layout.minimumWidth: 840
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                RowLayout {
+        }
+        Flickable {
+            id: fileView
+            objectName: "fileView"
+            visible: !!session.name && (!session.png.width || root.showBytes)
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            contentWidth: Math.max(width, 1130)
+            contentHeight: height
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            flickableDirection: Flickable.HorizontalFlick
+            ScrollBar.horizontal: ScrollBar {
+                policy: fileView.contentWidth > fileView.width ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+            }
+            RowLayout {
+                width: fileView.contentWidth
+                height: fileView.height - (fileView.contentWidth > fileView.width ? 16 : 0)
+                spacing: 20
+                ColumnLayout {
+                    Layout.preferredWidth: 270
+                    Layout.fillHeight: true
                     Label {
-                        text: "INPUT"
+                        text: "STRUCTURE"
                         color: root.accent
                         font.bold: true
+                    }
+                    Image {
+                        id: miniature
+                        source: session.thumbnail
+                        visible: source.toString() !== ""
+                        cache: false
+                        smooth: false
+                        Layout.preferredHeight: 105
                         Layout.fillWidth: true
+                        fillMode: Image.PreserveAspectFit
+                        ToolTip.visible: pointer.containsMouse && ToolTip.text !== ""
+                        ToolTip.text: session.pixel((pointer.mouseX - (width - paintedWidth) / 2) / paintedWidth, (pointer.mouseY - (height - paintedHeight) / 2) / paintedHeight)
+                        MouseArea {
+                            id: pointer
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            acceptedButtons: Qt.NoButton
+                        }
                     }
-                    TextField {
-                        id: byteOffset
-                        placeholderText: "Byte offset or 0x…"
-                        onAccepted: session.seek(text)
-                    }
-                    Button {
-                        text: "Replay here"
-                        enabled: session.canReplay && !!byteOffset.text && !session.busy
-                        onClicked: session.replay(byteOffset.text)
-                    }
-                    CheckBox {
-                        text: "Bits"
-                        onToggled: wire.binary = checked
-                    }
-                }
-                BytePane {
-                    id: wire
-                    decoded: false
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    Layout.preferredHeight: 360
-                }
-                Label {
-                    text: "DECODED PREVIEW"
-                    color: root.accent
-                    font.bold: true
-                }
-                Label {
-                    visible: !plain.count
-                    text: session.busy ? "Waiting for analysis…" : "No decoded bytes available"
-                    color: root.muted
-                }
-                BytePane {
-                    id: plain
-                    decoded: true
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    Layout.preferredHeight: 170
-                }
-                RowLayout {
-                    visible: session.packetCount > 0
-                    Button {
-                        text: "Previous"
-                        enabled: packets.value > 0
-                        onClicked: session.packet(packets.value - 1)
-                    }
-                    Button {
-                        text: playback.running ? "Pause" : "Play"
-                        onClicked: playback.running ? playback.stop() : playback.start()
-                    }
-                    Button {
-                        text: "Next"
-                        enabled: session.packetIndex < packets.to
-                        onClicked: session.packet(session.packetIndex + 1)
-                    }
-                    Slider {
-                        id: packets
-                        from: 0
-                        to: Math.max(0, session.packetCount - 1)
-                        stepSize: 1
-                        snapMode: Slider.SnapAlways
-                        value: Math.max(0, session.packetIndex)
+                    TreeView {
+                        id: tree
                         Layout.fillWidth: true
-                        onMoved: session.packet(Math.round(value))
+                        Layout.fillHeight: true
+                        clip: true
+                        model: session.structure
+                        selectionModel: ItemSelectionModel {}
+                        keyNavigationEnabled: true
+                        ScrollBar.vertical: ScrollBar {}
+                        delegate: TreeViewDelegate {
+                            id: branch
+                            required property string nodeId
+                            implicitWidth: tree.width
+                            highlighted: session.selectedId === nodeId
+                            onClicked: session.choose(nodeId)
+                            Keys.onReturnPressed: session.choose(nodeId)
+                        }
+                        Keys.onReturnPressed: {
+                            if (currentRow >= 0)
+                                session.chooseIndex(index(currentRow, 0));
+                        }
+                    }
+                    Button {
+                        visible: session.canInspect
+                        text: "Inspect selection"
+                        onClicked: session.inspectUnit()
                     }
                     Label {
-                        text: (session.packetIndex + 1) + " / " + session.packetCount
+                        text: session.detail
+                        textFormat: Text.PlainText
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        lineHeight: 1.35
                     }
-                    Timer {
-                        id: playback
-                        objectName: "packetPlayback"
-                        interval: 450
-                        repeat: true
-                        onTriggered: {
-                            if (session.packetIndex + 1 >= session.packetCount)
-                                stop();
-                            else
-                                session.packet(session.packetIndex + 1);
+                    ComboBox {
+                        model: session.alternatives
+                        visible: count > 1
+                        displayText: "Overlapping field · " + currentText
+                        onActivated: session.choose(currentText)
+                        Layout.fillWidth: true
+                    }
+                }
+                ColumnLayout {
+                    Layout.minimumWidth: 840
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    RowLayout {
+                        Label {
+                            text: "INPUT"
+                            color: root.accent
+                            font.bold: true
+                            Layout.fillWidth: true
+                        }
+                        TextField {
+                            id: byteOffset
+                            placeholderText: "Byte offset or 0x…"
+                            onAccepted: session.seek(text)
+                        }
+                        Button {
+                            text: "Replay here"
+                            enabled: session.canReplay && !!byteOffset.text && !session.busy
+                            onClicked: session.replay(byteOffset.text)
+                        }
+                        CheckBox {
+                            text: "Bits"
+                            onToggled: wire.binary = checked
+                        }
+                    }
+                    BytePane {
+                        id: wire
+                        objectName: "inputBytes"
+                        decoded: false
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        Layout.preferredHeight: 360
+                    }
+                    Label {
+                        text: "DECODED PREVIEW"
+                        color: root.accent
+                        font.bold: true
+                    }
+                    Label {
+                        visible: !plain.count
+                        text: session.busy ? "Waiting for analysis…" : "No decoded bytes available"
+                        color: root.muted
+                    }
+                    BytePane {
+                        id: plain
+                        decoded: true
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        Layout.preferredHeight: 170
+                    }
+                    RowLayout {
+                        visible: session.packetCount > 0
+                        Button {
+                            text: "Previous"
+                            enabled: packets.value > 0
+                            onClicked: session.packet(packets.value - 1)
+                        }
+                        Button {
+                            text: playback.running ? "Pause" : "Play"
+                            onClicked: playback.running ? playback.stop() : playback.start()
+                        }
+                        Button {
+                            text: "Next"
+                            enabled: session.packetIndex < packets.to
+                            onClicked: session.packet(session.packetIndex + 1)
+                        }
+                        Slider {
+                            id: packets
+                            from: 0
+                            to: Math.max(0, session.packetCount - 1)
+                            stepSize: 1
+                            snapMode: Slider.SnapAlways
+                            value: Math.max(0, session.packetIndex)
+                            Layout.fillWidth: true
+                            onMoved: session.packet(Math.round(value))
+                        }
+                        Label {
+                            text: (session.packetIndex + 1) + " / " + session.packetCount
+                        }
+                        Timer {
+                            id: playback
+                            objectName: "packetPlayback"
+                            interval: 450
+                            repeat: true
+                            onTriggered: {
+                                if (session.packetIndex + 1 >= session.packetCount)
+                                    stop();
+                                else
+                                    session.packet(session.packetIndex + 1);
+                            }
                         }
                     }
                 }

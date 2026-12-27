@@ -123,6 +123,10 @@ Controller::Controller()
 void Controller::clear()
 {
     ++m_generation;
+    m_query = { };
+    m_filter = -1;
+    m_originalStats.clear();
+    resetPoint();
     m_requestedUnit = 0;
     m_busy = false;
     m_input.reset(m_generation, 0);
@@ -181,6 +185,10 @@ void Controller::poll()
     }
 #endif
     while (auto reply = m_worker.poll()) {
+        if (auto *pngReply = std::get_if<PngReply>(&*reply)) {
+            acceptPng(std::move(*pngReply));
+            continue;
+        }
         if (auto *comparison = std::get_if<Comparison>(&*reply)) {
             if (comparison->generation == m_generation) {
                 m_candidates = std::move(comparison->candidates);
@@ -214,8 +222,20 @@ void Controller::poll()
         m_selected = nullptr;
         m_alternatives.clear();
         m_snapshot = snapshot;
+        if (snapshot->png) {
+            if (!m_query.generation)
+                m_query.generation = m_generation;
+            m_query.run = m_generation;
+            if (m_filter < 0)
+                m_originalStats = QString("Original PNG %1 B · IDAT bodies %2 B")
+                                          .arg(snapshot->size)
+                                          .arg(snapshot->png->zlib);
+        } else
+            resetPoint();
         m_busy = false;
         buildIndex();
+        if (snapshot->png)
+            submit();
         // A replacement may omit a record or fail before reaching it. Keep
         // the request in the summary even if the tree cannot restore it.
         auto selection = std::ranges::find_if(snapshot->nodes, [&](const Node &node) {
@@ -263,6 +283,10 @@ void Controller::hit(bool decoded, int row, int column, int bit)
     if (row < 0 || row >= model.rowCount() || column < 0 || column >= 8 || bit > 7)
         return;
     auto at = model.offset(row, column);
+    if (decoded && m_snapshot && m_snapshot->png) {
+        locate(int(Locate::Raster), int(at));
+        return;
+    }
     auto &index = decoded ? m_plain : m_wire;
     Range query = decoded ? Range{ at, at + 1 } : Range{ at * 8, at * 8 + 8 };
     auto it =
@@ -287,7 +311,20 @@ void Controller::hit(bool decoded, int row, int column, int bit)
     m_alternatives.clear();
     for (auto *node : hits)
         m_alternatives.append(QString::number(node->id));
+    // Tree retention is independent of the worker's IDAT segment map.
+    if (!decoded && m_snapshot && m_snapshot->png && hits.empty()) {
+        navigate(Locate::FileBit, query.begin + unsigned(std::max(bit, 0)));
+        return;
+    }
+    if (m_snapshot && m_snapshot->png && !hits.empty() && hits.front()->kind == Kind::Packet) {
+        auto first = std::max(hits.front()->bits.begin, query.begin + unsigned(std::max(bit, 0)));
+        navigate(Locate::FileBit, first);
+        return;
+    }
     choose(m_alternatives.value(0));
+    if (m_snapshot && m_snapshot->png && m_selected && m_selected->label == "IDAT"
+        && at >= m_selected->bits.begin / 8 + 8 && at < m_selected->bits.end / 8 - 4)
+        navigate(Locate::FileBit, at * 8 + unsigned(std::max(bit, 0)));
 }
 void Controller::choose(QString id)
 {
@@ -296,6 +333,15 @@ void Controller::choose(QString id)
                                                                      : nullptr;
     if (!m_alternatives.contains(id))
         m_alternatives.clear();
+    if (m_snapshot && m_snapshot->png && node) {
+        emit pinned();
+        if (node->kind == Kind::Packet)
+            navigate(Locate::FileBit, node->bits.begin);
+        else {
+            remember();
+            unpin();
+        }
+    }
     if (node == m_selected) {
         emit selected();
         return;
@@ -433,10 +479,13 @@ QString Controller::summary() const
         text += "   ·   " + QString::fromStdString(a.description);
     if (a.members && a.format <= Format::Gzip)
         text += QString("   ·   %1 verified members").arg(a.members);
+    if (m_filter >= 0)
+        text.prepend("Generated PNG · ");
     if (m_experiment)
         text.prepend("New encoding · ");
     if (a.blocks)
-        text += QString("   ·   %1 blocks").arg(a.blocks);
+        text += QString(a.format == Format::Png ? "   ·   %1 chunks" : "   ·   %1 blocks")
+                        .arg(a.blocks);
     if (a.preview.size() < a.delivered)
         text += "   ·   Preview capped";
     if (a.omitted)
@@ -445,6 +494,13 @@ QString Controller::summary() const
 }
 QString Controller::detail() const
 {
+    if (!m_selected && m_point.contains("error"))
+        return m_point.value("error").toString();
+    if (!m_selected && m_point.value("blockOnly").toBool())
+        return m_point.value("operation").toString();
+    if (!m_selected && m_point.value("pinned").toBool())
+        return m_point.value("rowDescription", m_point.value("pixel")).toString() + "\n"
+                + m_point.value("operation").toString();
     if (!m_selected)
         return "Select a field or byte to inspect its location.";
     auto &n = *m_selected;
@@ -484,6 +540,19 @@ QString Controller::detail() const
         text += "\nCopy literal bytes from the packet.";
     if (n.kind == Kind::Integrity)
         text += "\nIntegrity field. Check the stream status for validation.";
+    if (m_snapshot && m_snapshot->png) {
+        if (n.kind == Kind::Packet && m_point.value("pinned").toBool()) {
+            text.replace("No linked output",
+                         "Filtered bytes · " + m_point.value("operation").toString());
+            text += "\n" + m_point.value("logical").toString();
+        } else if (n.kind != Kind::Packet) {
+            text += "\nEnclosing structure · no unique pixel link.";
+            if (n.label == "CRC32")
+                text += " Checks chunk type and body.";
+            if (n.label.starts_with("Adler-32"))
+                text += " Checks all inflated scanlines.";
+        }
+    }
     return text;
 }
 } // namespace dacoviewer

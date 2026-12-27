@@ -110,6 +110,126 @@ and [quality checks](test/quality.md). The Linux install expects the same
 Qt runtime, platform plugin and QML imports available at build time.
 Windows and macOS have unverified build presets.
 
+## Trace a static PNG
+
+Open [worked.png](test/corpus/worked.png). Click the bottom-right pixel
+and choose **R**. The first coordinate is (0, 0). At (1, 1) the left,
+above and upper-left red values are 110, 90 and 88. **Filter** shows how
+Paeth estimates 112 and chooses 110. Adding the residual 10 gives red 120.
+Click a predictor input to follow it and use the pixel breadcrumb to return.
+
+**Row bytes** shows the filter marker at inflated byte 7 and the residual
+at 11. The reconstructed raster offset is 9. **LZ77** identifies literal
+12. **Huffman / block** shows its fixed code and searchable alphabets.
+**IDAT** locates logical bits [107, 115) in two physical spans, [1683, 1688)
+and [1784, 1787). The ribbon follows transmission order, with bit 0 at the
+least significant end of each byte. Click a fragment to reveal it in the
+file. In **File view**, click a bit or tree packet to navigate back to
+the samples. A checksum or header describes its enclosing scope.
+
+Try [overlap.png](test/corpus/overlap.png) to follow a match one byte at a
+time. The history shows up to 32 KiB of earlier filtered bytes. An arrow
+connects distinct source and destination pixels. When the source is a
+filter marker, the inspector shows its byte offset and **Follow marker**
+opens that scanline. A shared instruction can produce many residuals
+or a single byte containing several samples. Its bit length belongs to the
+instruction as a whole. Stored blocks point directly to the selected
+payload byte. The original file cannot reveal discarded encoder choices.
+
+- Hover for the full-resolution sample. Click to pin, then use the arrow
+  keys. Drag a rectangle for separate scanline intervals up to 64 × 64.
+  Escape clears a hover or dependency before releasing the selection.
+- Wheel to zoom, Shift-drag or right-drag to pan, and click the thumbnail
+  to move the viewport. The views share a transform. On narrow windows
+  switch between **Residuals** and **Raster**. Following a dependency or
+  stepping to a sample outside the viewport brings that destination into
+  view. Panning alone leaves the selection where it was.
+- A solid outline marks the selection. Dashed outlines show predictor
+  inputs. Blue and amber show negative and positive signed residuals.
+  **Unsigned** displays magnitudes from 0 to 255. Alpha is inspected like
+  any other channel. Display colors use integer scaling to RGBA8 without
+  color management. The stored sample and any transparency key retain
+  their original precision.
+- In **LZ77**, green marks the current instruction’s output. The raster
+  highlights each pixel with at least one affected byte. The residual
+  pane highlights only the displayed channel and byte. A match can end
+  partway through a pixel, so these highlights can differ.
+- Use [packed.png](test/corpus/packed.png) to inspect a packed byte before
+  extracting a sample, [grayalpha.png](test/corpus/grayalpha.png) to
+  switch between high and low bytes and [passes.png](test/corpus/passes.png)
+  for Adam7. Predictors use the previous row of the same pass. A filter
+  marker highlights only the horizontal positions in its pass row. Its
+  Pixel and Filter panels give the scanline, filter type and inflated
+  marker offset. Reverse navigation to a shared sample byte starts at
+  its first sample. The **↩ Pixel**
+  button returns to the pinned coordinate and channel after following
+  dependencies, including a jump through **File view**.
+- **Play**, **Back**, **Step** and the timeline use one cursor. **This pixel**
+  follows the six stages. Pixel and row steps follow the scan order.
+  Token and block steps follow the recorded stream. An empty block
+  retains its boundaries and construction in **Huffman / block**, with
+  no pixel highlight. Animation is explanatory. The byte counts and filter
+  and block distributions are final totals after validation.
+
+### Compare filters on desktop
+
+Choose a fixed filter and click **Experiment**. The worker calls the
+public dacoexec PNG encoder with a 32 KiB IDAT target, decodes the result,
+then checks the layout, samples, palette, transparency and interlace.
+A failed candidate is discarded. Switching runs returns to the pinned
+coordinate, channel and byte even when viewing a dependency such as a
+filter marker. The new run has its own token and bit positions
+and plays from samples toward bits. **Inspect file** restores the
+original. No file is written. Ancillary metadata other than transparency
+is omitted. Compare both whole PNG size and IDAT body size. Timing
+covers the encoder call only.
+
+**Adaptive estimate** scores all five predictors on the active scanline.
+Use row steps to compare rows. The score sums absolute signed residuals,
+breaking ties in PNG filter-number order. A smaller score does not
+guarantee smaller compressed output. The public writer supports one
+filter per run. Adaptive output and browser encoding are unavailable.
+
+### PNG limits and measurements
+
+The worker retains one original and at most one candidate. Raster and
+decoder scratch each have a 16 MiB ceiling. Inflated rows count against
+the remaining output allowance. The IDAT segment map and chunk tree
+share the metadata budget. If the complete map cannot fit, navigation
+falls back to the file view. The interactive trace reserves up to one
+quarter of the remaining metadata allowance, capped at 8 MiB. A miss can
+replay the bounded zlib stream, retaining one block and at most 25
+neighboring tokens. At actual size and above, the viewer assembles
+full-resolution tiles of up to 512 × 512 samples, one reply at a time.
+The viewport holds up to 4,194,304 samples, with coarser sampling for
+zoomed-out overviews. Coordinates always resolve against the full raster.
+The scanline window holds 96 bytes. If raster or work limits
+prevent selection, the inspector still shows available chunks and file
+bytes. CRC or Adler-32 failures leave any delivered bytes provisional.
+
+Linux x86-64, Intel Core i5-12450H, GCC release, Qt 6.11.0 offscreen
+software renderer. Times below are medians of three processes. Peak RSS
+is the largest process high-water mark including Qt and the worker.
+Pin latency ends at the next rendered frame after the worker reply.
+Replay forces a trace miss at the final pixel. Cancellation includes
+joining the worker after receiving the initial file page.
+
+| PNG | Peak RSS (KiB) | Pin to frame (ms) | Replay (ms) | Cancel (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| 2 × 2 RGB worked example | 100876 | 40.37 | 0.25 | 0.09 |
+| 2048 × 1024 RGBA random, stored | 180012 | 58.30 | 35.24 | 3.37 |
+| 2048 × 1024 RGBA zeros, dynamic | 170932 | 49.15 | 58.18 | 2.94 |
+
+Build with GUI, codecs and `-DDACOVIEWER_BUILD_BENCHMARKS=ON`, then run
+
+```sh
+python3 benchmarks/png.py out/random.png
+export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
+for image in test/corpus/worked.png out/random.png test/corpus/trace.png; do
+    out/build/expanded-viewer/dacoviewer --benchmark-png "$PWD/$image"
+done
+```
+
 ## Browser
 
 Follow the [WebAssembly build and local serving instructions](README_building.md#webassembly-engine)

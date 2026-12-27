@@ -1,0 +1,641 @@
+#include "controller.h"
+#include <algorithm>
+#include <utility>
+namespace dacoviewer {
+namespace {
+const QStringList filters{ "None", "Sub", "Up", "Average", "Paeth" };
+const QStringList types{ "Stored", "Fixed", "Dynamic" };
+QStringList channels(const PngSummary &s)
+{
+    if (s.indexed)
+        return { "Index" };
+    if (s.channels == 1)
+        return { "Gray" };
+    if (s.channels == 2)
+        return { "Gray", "A" };
+    if (s.channels == 3)
+        return { "R", "G", "B" };
+    return { "R", "G", "B", "A" };
+}
+QString hex(unsigned v, int length = 2)
+{
+    return QString::number(v, 16).rightJustified(length, '0').toUpper();
+}
+QString span(Range r)
+{
+    return QString("[%1, %2)").arg(r.begin).arg(r.end);
+}
+QString op(const Instruction &t)
+{
+    return t.distance ? "Match" : t.code.length() ? "Literal" : "Stored";
+}
+QString code(const std::vector<uint8_t> &widths, unsigned index)
+{
+    if (index >= widths.size() || !widths[index])
+        return { };
+    auto width = widths[index];
+    unsigned value = 0;
+    for (unsigned i = 0; i < widths.size(); ++i)
+        if (widths[i] && (widths[i] < width || (widths[i] == width && i < index)))
+            value += 1u << (width - widths[i]);
+    return QString::number(value, 2).rightJustified(width, '0');
+}
+QVariantMap pointDetails(const PngSummary &s, unsigned width, const PngReply &r)
+{
+    auto c = channels(s);
+    auto label = [&](unsigned channel, unsigned byte) {
+        return c.value(int(channel)) + (s.depth == 16 ? (byte ? " lo" : " hi") : "");
+    };
+    auto &t = r.token;
+    QVariantList blocks;
+    for (auto &b : r.blocks)
+        blocks.append(QVariantMap{ { "n", double(b.number) },
+                                   { "label",
+                                     QString("%1 %2 %3")
+                                             .arg(b.number)
+                                             .arg(types.value(int(b.type)))
+                                             .arg(span(b.bits)) } });
+    if (r.blockOnly()) {
+        auto b = std::ranges::find(r.blocks, t.block, &Block::number);
+        auto description = QString("Block %1 · %2 · IDAT bits %3 · output %4 · empty")
+                                   .arg(t.block)
+                                   .arg(types.value(int(b->type)))
+                                   .arg(span(b->bits))
+                                   .arg(span(b->output));
+        return { { "blockOnly", true },
+                 { "block", double(t.block) },
+                 { "blocks", blocks },
+                 { "operation", description },
+                 { "path", description },
+                 { "logical", description },
+                 { "construction", QString::fromStdString(r.construction) },
+                 { "channel", r.pixel.channel },
+                 { "byte", r.pixel.byte } };
+    }
+    auto v = r.pixel;
+    QVariantMap m{ { "blocks", blocks },
+                   { "x", v.x },
+                   { "y", v.y },
+                   { "channel", v.channel },
+                   { "byte", v.byte },
+                   { "pass", r.pass },
+                   { "line", r.line },
+                   { "dx", r.dx },
+                   { "dy", r.dy },
+                   { "row", double(r.row) },
+                   { "marker", double(r.marker) },
+                   { "at", double(r.filtered) },
+                   { "filter", r.filter },
+                   { "filterName", filters.value(int(r.filter)) },
+                   { "markerOnly", bool(r.isMarker) },
+                   { "token", double(t.number) },
+                   { "block", double(t.block) },
+                   { "length", double(t.output.length()) },
+                   { "distance", t.distance },
+                   { "begin", double(t.output.begin) },
+                   { "history", int(r.history.size()) },
+                   { "copyMarker", bool(r.copiedMarker) },
+                   { "construction", QString::fromStdString(r.construction) },
+                   { "error", QString::fromStdString(r.error) } };
+    if (t.distance && !r.copiedMarker) {
+        m["copyX"] = r.copied.x;
+        m["copyY"] = r.copied.y;
+    }
+    unsigned samples = 1;
+    if (r.isMarker) {
+        auto row = s.adam ? QString("Adam7 pass %1 · pass row %2").arg(r.pass).arg(r.line)
+                          : QString("Scanline %1").arg(r.row);
+        m["rowDescription"] = QString("%1 · %2 filter (%3) · inflated byte %4")
+                                      .arg(row, filters.value(int(r.filter)))
+                                      .arg(r.filter)
+                                      .arg(r.marker);
+    } else {
+        m["sample"] = r.sample;
+        m["sequence"] = double(r.sequence);
+        m["left"] = r.left;
+        m["above"] = r.above;
+        m["corner"] = r.corner;
+        m["residual"] = r.residual;
+        m["result"] = r.result;
+        m["prediction"] = r.prediction;
+        m["rgba"] = hex(r.rgba, 8);
+        m["colors"] = QString::fromStdString(r.colors);
+        m["pixel"] = QString("(%1, %2) %3 · %4")
+                             .arg(v.x)
+                             .arg(v.y)
+                             .arg(label(v.channel, v.byte))
+                             .arg(r.sample);
+        m["geometry"] = QString("%1scanline %2 · column %3 · stride to left %4 B\nRaster @ %5 · "
+                                "inflated @ %6")
+                                .arg(s.adam ? QString("Adam7 pass %1 · ").arg(r.pass) : QString())
+                                .arg(r.line)
+                                .arg(r.col)
+                                .arg(r.distance)
+                                .arg(r.raster)
+                                .arg(r.filtered);
+        if (s.depth && s.depth < 8 && r.dx && v.x < width) {
+            // Count preceding columns in the same byte and the remaining
+            // samples at this pass's horizontal stride. Padding is not data.
+            unsigned capacity = 8 / s.depth;
+            samples = std::min(capacity, r.col % capacity + 1 + (width - 1 - v.x) / r.dx);
+            m["samplesInByte"] = samples;
+            m["geometry"] = m["geometry"].toString()
+                    + QString("\nPacked bits %1…%2 (LSB = 0) · %3 trailing pad bits in row · %4 in "
+                              "this byte")
+                              .arg(r.shift + s.depth - 1)
+                              .arg(r.shift)
+                              .arg(r.padding)
+                              .arg(samples == 1 ? QString("1 sample")
+                                                : QString("%1 samples").arg(samples));
+        }
+        int signedByte = r.residual < 128 ? int(r.residual) : int(r.residual) - 256;
+        m["formula"] = QString("%1 + (%2) mod 256 = %3 · residual 0x%4")
+                               .arg(r.prediction)
+                               .arg(signedByte)
+                               .arg(r.result)
+                               .arg(hex(r.residual));
+    }
+    QStringList scores;
+    for (unsigned i = 0; i < 5; i++)
+        scores << QString("%1 %2").arg(filters[int(i)]).arg(r.scores[i]);
+    m["scores"] = scores.join(" · ") + " → " + filters.value(int(r.adaptive));
+    QVariantList cells;
+    for (auto &b : r.scan) {
+        bool selected = std::ranges::any_of(
+                r.intervals, [&](Range interval) { return interval.contains(b.at); });
+        cells.append(QVariantMap{ { "at", double(b.at) },
+                                  { "row", double(b.row) },
+                                  { "marker", bool(b.marker) },
+                                  { "name", b.marker ? "F" : label(b.channel, b.byte) },
+                                  { "hex", hex(b.value) },
+                                  { "selected", selected },
+                                  { "produced", t.output.contains(b.at) } });
+    }
+    m["scan"] = cells;
+    QStringList intervals;
+    for (auto interval : r.intervals)
+        intervals << span(interval);
+    m["intervals"] = intervals.join(" ");
+    m["operation"] = t.number
+            ? QString("%1 #%2 · %3 · event %4 · output %5")
+                      .arg(op(t))
+                      .arg(t.number)
+                      .arg(t.output.length() > 1 || samples > 1 ? "shared" : "direct")
+                      .arg(t.sequence)
+                      .arg(span(t.output))
+            : QString("Producer unavailable");
+    if (t.number) {
+        m["copy"] = t.distance
+                ? QString("Length %1 · distance %2 · %3 → %4 (+%5)%6")
+                          .arg(t.output.length())
+                          .arg(t.distance)
+                          .arg(r.copiedMarker
+                                       ? QString("filter marker @ %1").arg(r.filtered - t.distance)
+                                       : QString::number(r.filtered - t.distance))
+                          .arg(r.filtered)
+                          .arg(r.filtered - t.output.begin)
+                          .arg(t.distance < t.output.length() ? " · overlapping copy" : "")
+                : QString("%1 byte %2").arg(op(t)).arg(r.isMarker ? r.filter : r.residual);
+        QStringList paths;
+        if (t.code.length()) {
+            auto path = [&](unsigned alphabet, unsigned symbol, Range bits, Offset next) {
+                auto digits = code(r.widths[alphabet], symbol);
+                m[alphabet == 1 ? "literalCode" : "distanceCode"] = digits;
+                QStringList branches;
+                for (auto ch : digits)
+                    branches << QString(ch);
+                paths << QString("%1 %2 · %3 %4 · extra %5")
+                                 .arg(alphabet == 1 ? "Literal/length" : "Distance")
+                                 .arg(symbol)
+                                 .arg(branches.join(" › "))
+                                 .arg(span(bits))
+                                 .arg(span({ bits.end, next }));
+            };
+            path(1, t.symbol, t.code, t.distance ? t.distanceCode.begin : t.bits.end);
+            if (t.distance)
+                path(2, t.distanceSymbol, t.distanceCode, t.bits.end);
+        }
+        m["path"] =
+                paths.isEmpty() ? QString("Stored block · direct payload byte") : paths.join("\n");
+        auto bits = t.bits;
+        if (!t.code.length()) {
+            bits.begin += 8 * (r.filtered - t.output.begin);
+            bits.end = bits.begin + 8;
+        }
+        m["logical"] = QString("Exact · IDAT bits %1 · block %2%3")
+                               .arg(span(bits))
+                               .arg(t.block)
+                               .arg(r.replayed ? " · replayed" : "");
+        QVariantList parts;
+        auto ribbon = QString::fromStdString(r.ribbon);
+        for (auto part : r.fragments) {
+            parts.append(QVariantMap{ { "at", double(part.begin) },
+                                      { "text",
+                                        QString("File %1.%2 · %3")
+                                                .arg(part.begin / 8)
+                                                .arg(part.begin % 8)
+                                                .arg(ribbon.left(qsizetype(part.length()))) } });
+            ribbon.remove(0, qsizetype(part.length()));
+        }
+        m["parts"] = parts;
+    }
+    QVariantList tokens;
+    for (auto &item : r.tokens)
+        tokens.append(QVariantMap{
+                { "n", double(item.number) },
+                { "label",
+                  QString("%1 %2").arg(op(item)).arg(
+                          item.distance
+                                  ? QString("%1/%2").arg(item.output.length()).arg(item.distance)
+                                  : item.code.length()
+                                  ? hex(item.symbol)
+                                  : QString::number(item.output.length())) } });
+    m["tokens"] = tokens;
+    return m;
+}
+} // namespace
+QVariantMap Controller::png() const
+{
+    if (!m_snapshot || !m_snapshot->png)
+        return { };
+    auto &s = *m_snapshot->png;
+    QStringList counts;
+    for (int i = 0; i < 5; ++i)
+        counts << QString("%1 %2").arg(filters[i]).arg(s.filters[size_t(i)]);
+    auto stats = QString("Final · raster %1 B · scanlines %2 B · DEFLATE %3 B · zlib %4 B · PNG %5 "
+                         "B · raster/file %6×")
+                         .arg(s.raster)
+                         .arg(s.filtered)
+                         .arg(s.zlib - 6)
+                         .arg(s.zlib)
+                         .arg(m_snapshot->size)
+                         .arg(double(s.raster) / double(m_snapshot->size), 0, 'f', 3);
+    auto distribution =
+            QString("%1 tokens · blocks %2 stored / %3 fixed / %4 dynamic · %5 IDAT chunks · %6")
+                    .arg(s.tokens)
+                    .arg(s.types[0])
+                    .arg(s.types[1])
+                    .arg(s.types[2])
+                    .arg(s.chunks)
+                    .arg(counts.join(" · "));
+    QString comparison = m_originalStats;
+    if (m_filter >= 0)
+        comparison += QString(" · verified %1 · %2 ms encoding · 32 KiB IDAT · ancillary metadata "
+                              "omitted except transparency")
+                              .arg(filters[m_filter])
+                              .arg(m_snapshot->encodingMs, 0, 'f', 2);
+    return { { "width", m_snapshot->width },
+             { "height", m_snapshot->height },
+             { "channels", channels(s) },
+             { "depth", s.depth },
+             { "adam", bool(s.adam) },
+             { "filter", m_filter },
+             { "stats", stats },
+             { "distribution", distribution },
+             { "comparison", comparison },
+             { "rows", double(s.rows) },
+             { "blocks", double(s.blocks) },
+             { "tokens", double(s.tokens) },
+             { "run", QString::number(m_generation) } };
+}
+QVariantMap Controller::sampleCursor() const
+{
+    // Input follows the latest requested sample, including requests that
+    // have superseded a reply still in flight. Details follow accepted replies.
+    auto p = m_query.pixel;
+    return { { "x", p.x },
+             { "y", p.y },
+             { "channel", p.channel },
+             { "byte", p.byte },
+             { "gw", m_query.groupWidth },
+             { "gh", m_query.groupHeight },
+             { "editable", m_query.locate == Locate::Pixel } };
+}
+void Controller::resetPoint()
+{
+    m_reveal = false;
+    m_pinned = false;
+    m_hoverId = 0;
+    m_hoverText.clear();
+    m_point.clear();
+    m_breadcrumb.reset();
+    m_viewport.clear();
+    m_reply = { };
+    m_resolving = false;
+    emit pinned();
+    emit cursorChanged();
+    emit pointChanged();
+    emit resolvingChanged();
+    emit hoverChanged();
+}
+void Controller::submit()
+{
+    if (!m_snapshot || !m_snapshot->png || m_busy)
+        return;
+    m_hoverId = 0;
+    if (!m_hoverText.isEmpty()) {
+        m_hoverText.clear();
+        emit hoverChanged();
+    }
+    m_resolving = true;
+    m_tileX = m_tileY = 0;
+    m_replayed = false;
+    m_viewport.clear();
+    requestTile();
+    emit cursorChanged();
+    emit resolvingChanged();
+}
+void Controller::requestTile()
+{
+    // One bounded reply at a time. A new selection or viewport invalidates
+    // both the in-flight tile and any partially assembled frame.
+    m_query.request = ++m_serial;
+    auto q = m_query;
+    q.step = std::max(1u, q.step);
+    q.left += m_tileX * q.step;
+    q.top += m_tileY * q.step;
+    q.width = std::min(512u, q.width - m_tileX);
+    q.height = std::min(512u, q.height - m_tileY);
+    m_worker.png(q);
+}
+QVariantMap Controller::breadcrumb() const
+{
+    if (!m_breadcrumb)
+        return { };
+    auto p = *m_breadcrumb;
+    return { { "x", p.x }, { "y", p.y }, { "c", p.channel }, { "b", p.byte } };
+}
+void Controller::remember()
+{
+    if (!m_breadcrumb && m_pinned && m_query.locate == Locate::Pixel)
+        m_breadcrumb = m_query.pixel;
+}
+void Controller::followPixel(int x, int y)
+{
+    remember();
+    auto origin = m_breadcrumb;
+    pin(x, y, int(m_query.pixel.channel), int(m_query.pixel.byte));
+    m_breadcrumb = origin;
+}
+void Controller::pin(int x, int y, int channel, int byte, int width, int height)
+{
+    if (!m_snapshot || !m_snapshot->png || unsigned(x) >= m_snapshot->width
+        || unsigned(y) >= m_snapshot->height || unsigned(channel) >= m_snapshot->png->channels
+        || unsigned(byte) > unsigned(m_snapshot->png->depth == 16))
+        return;
+    m_breadcrumb.reset();
+    emit pinned();
+    m_pinned = true;
+    m_reveal = true;
+    m_query.pixel = { unsigned(x), unsigned(y), unsigned(channel), unsigned(byte) };
+    m_query.groupWidth = std::clamp(unsigned(width), 1u, 64u);
+    m_query.groupHeight = std::clamp(unsigned(height), 1u, 64u);
+    m_query.locate = Locate::Pixel;
+    submit();
+}
+void Controller::hover(int x, int y)
+{
+    if (!m_snapshot || !m_snapshot->png || unsigned(x) >= m_snapshot->width
+        || unsigned(y) >= m_snapshot->height) {
+        m_hoverId = 0;
+        m_hoverText.clear();
+        emit hoverChanged();
+        return;
+    }
+    if (m_resolving)
+        return;
+    auto q = m_query;
+    q.request = m_hoverId = ++m_serial;
+    q.locate = Locate::Hover;
+    q.pixel.x = unsigned(x);
+    q.pixel.y = unsigned(y);
+    m_worker.png(q);
+}
+void Controller::viewport(int left, int top, int width, int height, int step)
+{
+    if (!m_snapshot || !m_snapshot->png || left < 0 || top < 0 || width <= 0 || height <= 0
+        || step <= 0 || step > (1 << 20) || unsigned(left) >= m_snapshot->width
+        || unsigned(top) >= m_snapshot->height)
+        return;
+    auto old = m_query;
+    m_query.left = unsigned(left);
+    m_query.top = unsigned(top);
+    m_query.step = unsigned(step);
+    m_query.width =
+            std::min(unsigned(width), 1 + (m_snapshot->width - 1 - m_query.left) / m_query.step);
+    m_query.height =
+            std::min(unsigned(height), 1 + (m_snapshot->height - 1 - m_query.top) / m_query.step);
+    // Keep a finite staging buffer even for extremely large displays.
+    if (Offset(m_query.width) * m_query.height > (4 << 20)) {
+        m_query.width = m_query.height = 0;
+        m_query.step = 0;
+    }
+    if (!(old == m_query))
+        submit();
+}
+void Controller::locate(int by, int at)
+{
+    if (!m_snapshot || !m_snapshot->png || by < 1 || by > int(Locate::Sequence) || at < 0)
+        return;
+    navigate(Locate(by), unsigned(at));
+}
+void Controller::navigate(Locate by, Offset at)
+{
+    remember();
+    emit pinned();
+    m_pinned = true;
+    m_reveal = true;
+    m_query.groupWidth = m_query.groupHeight = 1;
+    m_query.locate = by;
+    m_query.at = at;
+    submit();
+}
+void Controller::unpin()
+{
+    m_reveal = false;
+    emit pinned();
+    m_pinned = false;
+    m_point["pinned"] = false;
+    m_point.remove("error");
+    m_point.remove("blockOnly");
+    m_point.remove("markerOnly");
+    m_input.select(nullptr);
+    m_output.select(nullptr);
+    m_selected = nullptr;
+    m_hoverId = 0;
+    // A normal viewport refresh can finish unpinned. A pending reverse
+    // lookup needs replacing so that its destination never becomes current.
+    if (m_query.locate != Locate::Pixel) {
+        m_query.locate = Locate::Pixel;
+        if (m_resolving)
+            submit();
+    }
+    emit cursorChanged();
+    emit pointChanged();
+    emit selected();
+}
+void Controller::pngRun(int filter)
+{
+    if (browser() || !m_snapshot || !m_snapshot->png || m_busy || filter < -1 || filter > 4
+        || m_filter == filter)
+        return;
+    auto query = m_query;
+    auto stats = m_originalStats;
+    // Marker coordinates and instruction offsets belong to the previous
+    // stream. Resolve the original sample, including the selected byte,
+    // from scratch in the new run.
+    bool pinnedBefore = m_pinned && query.locate == Locate::Pixel;
+    if (m_breadcrumb) {
+        query.pixel = *m_breadcrumb;
+        query.groupWidth = query.groupHeight = 1;
+        pinnedBefore = true;
+    }
+    clear();
+    m_query = query;
+    m_query.locate = Locate::Pixel;
+    m_query.run = m_generation;
+    m_pinned = pinnedBefore;
+    m_reveal = pinnedBefore;
+    m_originalStats = stats;
+    m_filter = filter;
+    Job job{ m_generation, { }, Format::Png, m_limits };
+    job.pngFilter = filter;
+    m_busy = true;
+    m_message = filter < 0 ? "Restoring original PNG…" : "Encoding and verifying PNG…";
+    m_worker.open(std::move(job));
+    emit changed();
+}
+void Controller::acceptPng(PngReply reply)
+{
+    if (!m_snapshot || !m_snapshot->png || reply.generation != m_query.generation
+        || reply.run != m_generation)
+        return;
+    if (m_hoverId && reply.request == m_hoverId) {
+        m_hoverText = QString("(%1, %2) · sample %3 · RGBA #%4 · residual %5")
+                              .arg(reply.pixel.x)
+                              .arg(reply.pixel.y)
+                              .arg(reply.sample)
+                              .arg(hex(reply.rgba, 8))
+                              .arg(reply.residual);
+        emit hoverChanged();
+        return;
+    }
+    if (reply.request != m_query.request)
+        return;
+    m_replayed |= bool(reply.replayed);
+    auto &tile = reply.tile;
+    if (reply.error.empty() && m_query.width && m_query.height) {
+        constexpr unsigned stride = PngTile::stride;
+        if (tile.width != std::min(512u, m_query.width - m_tileX)
+            || tile.height != std::min(512u, m_query.height - m_tileY)
+            || tile.data.size() != tile.width * tile.height * stride || tile.step != m_query.step
+            || tile.left != m_query.left + m_tileX * tile.step
+            || tile.top != m_query.top + m_tileY * tile.step) {
+            reply.error = "Incomplete PNG viewport";
+        } else {
+            if (m_viewport.isEmpty())
+                m_viewport.resize(m_query.width * m_query.height * stride);
+            for (unsigned row = 0; row < tile.height; ++row)
+                std::copy_n(reinterpret_cast<const char *>(tile.data.data())
+                                    + row * tile.width * stride,
+                            tile.width * stride,
+                            m_viewport.data()
+                                    + ((m_tileY + row) * m_query.width + m_tileX) * stride);
+            m_tileX += tile.width;
+            if (m_tileX == m_query.width) {
+                m_tileX = 0;
+                m_tileY += tile.height;
+            }
+            if (m_tileY < m_query.height) {
+                requestTile();
+                return;
+            }
+        }
+    }
+    m_resolving = false;
+    bool reveal = std::exchange(m_reveal, false);
+    reply.replayed = m_replayed;
+    m_reply = std::move(reply);
+    auto &r = m_reply;
+    if (!r.error.empty()) {
+        m_query.locate = Locate::Pixel;
+        m_selected = nullptr;
+        m_point["error"] = QString::fromStdString(r.error);
+        m_point["pinned"] = false;
+        m_point.remove("blockOnly");
+        m_point.remove("markerOnly");
+        m_point["parts"] = QVariantList{ };
+        m_pinned = false;
+        m_input.select(nullptr);
+        emit selected();
+        emit cursorChanged();
+        emit pointChanged();
+        emit resolvingChanged();
+        return;
+    }
+    m_query.pixel = r.pixel;
+    m_query.locate = r.blockOnly() ? Locate::Block : r.isMarker ? Locate::Filtered : Locate::Pixel;
+    m_query.at = r.blockOnly() ? r.token.block : r.filtered;
+    m_point = pointDetails(*m_snapshot->png, m_snapshot->width, r);
+    if (!m_query.step)
+        m_point["error"] = "Viewport exceeds 4 million samples · zoom in or reduce window size";
+    m_point["pinned"] = m_pinned;
+    m_point["gw"] = m_query.groupWidth;
+    m_point["gh"] = m_query.groupHeight;
+    m_point["tile"] = std::move(m_viewport);
+    Bytes().swap(r.tile.data);
+    m_point["tx"] = m_query.left;
+    m_point["ty"] = m_query.top;
+    m_point["tw"] = m_query.width;
+    m_point["th"] = m_query.height;
+    m_point["step"] = m_query.step;
+    if (m_pinned) {
+        m_selected = nullptr;
+        m_alternatives.clear();
+        if (!r.fragments.empty()) {
+            auto bit = r.fragments.front().begin;
+            auto hit = std::ranges::find_if(m_snapshot->nodes, [&](auto &n) {
+                return n.kind == Kind::Packet && n.bits.contains(bit);
+            });
+            if (hit == m_snapshot->nodes.end())
+                hit = std::ranges::find_if(m_snapshot->nodes, [&](auto &n) {
+                    return n.label == "IDAT" && n.bits.contains(bit);
+                });
+            if (hit != m_snapshot->nodes.end())
+                m_selected = &*hit;
+            m_input.fragments(r.fragments);
+            emit scroll(m_input.reveal(bit / 8), r.isMarker ? -1 : m_output.reveal(r.raster));
+        } else
+            m_input.select(nullptr);
+        emit selected();
+    }
+    emit cursorChanged();
+    emit pointChanged();
+    emit resolvingChanged();
+    if (reveal && m_pinned && !r.blockOnly())
+        emit revealPixel(int(r.pixel.x), int(r.pixel.y));
+}
+QString Controller::history(int index) const
+{
+    auto &r = m_reply;
+    if (index < 0 || size_t(index) >= r.history.size())
+        return { };
+    return QString("%1 · %2")
+            .arg(r.historyStart + unsigned(index))
+            .arg(hex(std::to_integer<unsigned>(r.history[size_t(index)])));
+}
+QStringList Controller::codes(int alphabet, QString find) const
+{
+    QStringList result;
+    if (alphabet < 0 || alphabet > 2)
+        return result;
+    auto &widths = m_reply.widths[size_t(alphabet)];
+    for (unsigned i = 0; i < widths.size(); ++i)
+        if (widths[i]) {
+            auto line = QString("%1 · %2").arg(i).arg(code(widths, i));
+            if (line.contains(find))
+                result << line;
+        }
+    return result;
+}
+} // namespace dacoviewer

@@ -1,4 +1,5 @@
 #include "inspect.h"
+#include "pngdata.h"
 #include <dacoexec/gif_decoder.hpp>
 #include <dacoexec/png_decoder.hpp>
 #include <dacoexec/qoi_decoder.hpp>
@@ -134,17 +135,42 @@ void qoiImage(Source &source, Inspection &s)
     if (a.status == Status::Complete)
         preview(a, layout, a.preview);
 }
-void pngImage(Source &source, Inspection &s)
+void pngImage(Source &source, Inspection &s, size_t previewCap)
 {
     auto &a = s.a;
     png::limits caps{ { },   s.limits.input, rasterLimit(s.limits), s.limits.metadata,
                       65536, rasterCap };
     auto header = png::inspect(s.bytes);
-    if (!s.check(header))
+    if (!s.check(header)) {
+        if (a.status == Status::Integrity)
+            a.diagnostic = "IHDR CRC32 failed · no trusted layout";
         return;
-    describe(a, header.value_if()->layout_);
+    }
+    auto data = std::make_shared<PngData>();
+    data->header = *header.value_if();
+    describe(a, data->header.layout_);
     s.field("PNG signature", 0, 8);
-    std::vector<Range> segments;
+    // Reserve the entire physical/logical map before allocating tree records.
+    // Count only nonempty IDATs and size each vector once, including the
+    // transient parents needed while attaching physical fragments.
+    size_t segmentCount = 0;
+    for (size_t at = 8; at + 12 <= s.bytes.size() && s.active();) {
+        auto length = s.number(at, 4, true);
+        if (length > s.bytes.size() - at - 12)
+            break;
+        if (length && s.number(at + 4, 4, true) == 0x49444154 && ++segmentCount > 65536)
+            break;
+        at += 12 + size_t(length);
+    }
+    constexpr size_t segmentCost = sizeof(Range) + 2 * sizeof(Offset);
+    bool mapped =
+            segmentCount <= 65536 && segmentCount <= a.remainingMetadata(s.limits) / segmentCost;
+    if (mapped) {
+        a.extraMetadata += segmentCount * segmentCost;
+        data->segments.reserve(segmentCount);
+        data->parents.reserve(segmentCount);
+        data->starts.reserve(segmentCount);
+    }
     Offset parent = 0;
     for (size_t at = 8; at + 12 <= s.bytes.size() && s.active();) {
         auto length = s.number(at, 4, true);
@@ -158,12 +184,16 @@ void pngImage(Source &source, Inspection &s)
         s.field("CRC32", at + 8 + length, 4, s.number(at + 8 + size_t(length), 4, true), id,
                 Kind::Integrity);
         auto body = at + 8;
+        if (type == "PLTE")
+            data->plte = body;
         if (type == "PLTE" && length <= 768 && length % 3 == 0) {
             for (size_t i = 0; i < length; i += 3)
                 s.field("Palette RGB " + to_string(i / 3), body + i, 3, s.number(body + i, 3, true),
                         id);
         }
         if (type == "tRNS") {
+            data->alpha = body;
+            data->alphaCount = length;
             auto color = s.number(25, 1);
             if (color == 3 && length <= 256) {
                 for (size_t i = 0; i < length; ++i)
@@ -179,11 +209,15 @@ void pngImage(Source &source, Inspection &s)
                             s.number(body + channel * 2, 2, true), id);
             }
         }
+        if (type == "IDAT")
+            ++data->summary.chunks;
         if (type == "IDAT" && length) {
             if (!parent)
                 parent = id;
-            if (segments.size() < 65536)
-                segments.push_back({ at + 8, at + 8 + length });
+            if (mapped) {
+                data->segments.push_back({ at + 8, at + 8 + length });
+                data->parents.push_back(id);
+            }
         }
         if (type == "IHDR" && length == 13) {
             s.field("Width", at + 8, 4, s.number(at + 8, 4, true), id);
@@ -196,17 +230,42 @@ void pngImage(Source &source, Inspection &s)
         return;
     if (header.value_if()->pixel_bytes_ > caps.max_output_bytes_
         || header.value_if()->workspace_bytes_ > caps.max_workspace_bytes_)
-        return a.fail(Status::Limit, "PNG raster or workspace limit");
+        return a.fail(Status::Limit,
+                      "PNG raster or workspace limit · inspect chunks and file bytes only");
     auto decoder = std::make_unique<png::decoder>();
     Bytes scratch(header.value_if()->workspace_bytes_);
     if (!s.check(decoder->reset(caps, scratch)))
         return;
     raster(source, s, *decoder);
-    if (a.status != Status::Complete)
+    if (a.status != Status::Complete) {
+        if (a.status == Status::Integrity) {
+            bool crc = !decoder->zlib_error();
+            a.diagnostic = crc ? "Chunk CRC32 failed" : "IDAT Adler-32 failed";
+        }
+        if (a.delivered)
+            a.diagnostic += " · provisional raster bytes";
         return;
-    preview(a, header.value_if()->layout_, a.preview, decoder->palette(),
-            decoder->transparency_key());
-    s.nested(Format::Zlib, segments, parent, false);
+    }
+    preview(a, data->header.layout_, a.preview, decoder->palette(), decoder->transparency_key());
+    if (!mapped) {
+        a.description +=
+                " · IDAT segment map exceeds metadata budget · pixel navigation unavailable";
+        return;
+    }
+    data->palette.assign(decoder->palette().begin(), decoder->palette().end());
+    data->key = decoder->transparency_key();
+    decoder.reset();
+    Bytes().swap(scratch);
+    data->wire = std::move(s.bytes);
+    a.pngData = data;
+    s.nested(Format::Zlib, data->segments, parent, false);
+    std::vector<Offset>().swap(data->parents);
+    if (!data->raster.empty()) {
+        auto count = std::min(data->raster.size(), previewCap);
+        a.preview.assign(data->raster.data(), data->raster.data() + count);
+    }
+    if (!a.png)
+        a.pngData.reset();
 }
 void gifFields(Inspection &s, size_t at, size_t end, Offset id)
 {
@@ -437,7 +496,7 @@ void inspectImage(Source &source, Analysis &a, const Limits &limits, StopToken s
         return;
     switch (a.format) {
     case Format::Png:
-        pngImage(source, s);
+        pngImage(source, s, limits.preview);
         break;
     case Format::Gif:
         gifImage(s);

@@ -77,3 +77,72 @@ Candidate encode(Source &source, Format format, size_t block, std::stop_token st
     return result;
 }
 } // namespace dacoviewer
+#ifdef DACOVIEWER_CODEC
+#  include "../../codecs/pngdata.h"
+#  include <dacoexec/png.hpp>
+namespace dacoviewer {
+Analysis encodePng(const PngData &d, unsigned filter, const Limits &limits, StopToken stop,
+                   Offset generation, Bytes &file, double &milliseconds)
+{
+    using namespace dacoexec;
+    Analysis result;
+    result.format = Format::Png;
+    result.generation = generation;
+    file.clear();
+    auto fail = [&](Status status, const char *why) {
+        file.clear();
+        result.fail(status, why);
+        return std::move(result);
+    };
+    if (filter > 4)
+        return fail(Status::Invalid, "Unknown fixed PNG filter");
+    png::encode_options options;
+    options.filter_ = png::filter(filter);
+    options.interlaced_ = d.header.interlaced_;
+    options.transparency_ = d.key;
+    options.limits_.max_workspace_bytes_ = 32u << 20;
+    auto cap = std::min<Offset>(limits.input, 32u << 20);
+    options.limits_.max_output_bytes_ = cap;
+    auto sink = [&](std::span<const Byte> bytes) {
+        if (bytes.size() > cap - file.size())
+            return write_result{ 0, true };
+        file.insert(file.end(), bytes.begin(), bytes.end());
+        return write_result{ bytes.size(), false };
+    };
+    image::view view{ d.header.layout_, d.raster, { } };
+    if (d.summary.indexed)
+        view.palette_ = d.palette;
+    auto start = std::chrono::steady_clock::now();
+    auto run = png::encode(view, sink, options, stop);
+    milliseconds =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
+                    .count();
+    if (stop.stop_requested())
+        return fail(Status::Cancelled, "Cancelled");
+    if (!run.has_value() || run.value_if()->status_ != encode_status::complete)
+        return fail(Status::Limit, "PNG encoder failed or exceeded its budget");
+    // The writer accepts palettes only for indexed input. A truecolor
+    // suggested palette is already a validated complete chunk in the source.
+    if (!d.summary.indexed && !d.palette.empty()) {
+        auto count = 12 + 3 * d.palette.size();
+        if (count > cap - file.size())
+            return fail(Status::Limit, "PNG palette exceeds output cap");
+        auto first = d.wire.data() + d.plte - 8;
+        file.insert(file.begin() + 33, first, first + count);
+    }
+    Memory check(std::move(file));
+    auto candidate = analyze(check, Format::Png, limits, stop, generation);
+    if (stop.stop_requested())
+        return fail(Status::Cancelled, "Cancelled");
+    auto &data = candidate.pngData;
+    if (candidate.status != Status::Complete || !data || data->header.layout_ != view.layout_
+        || data->header.interlaced_ != options.interlaced_ || data->key != d.key
+        || data->palette != d.palette || data->raster != d.raster
+        || data->summary.filters[filter] != data->summary.rows)
+        return fail(Status::Internal, "PNG round trip failed · candidate discarded");
+    candidate.encodingMs = milliseconds;
+    file = data->wire;
+    return candidate;
+}
+} // namespace dacoviewer
+#endif

@@ -1,6 +1,6 @@
 #ifndef DACOVIEWER_SESSION_H
 #define DACOVIEWER_SESSION_H
-#include <dacoviewer/analysis.h>
+#include <dacoviewer/png.h>
 #include <memory>
 #include <variant>
 #ifndef __EMSCRIPTEN__
@@ -30,6 +30,7 @@ struct Job
     Offset replayGeneration = 0;
     bool compare = false;
     Bytes candidate{ };
+    int pngFilter = -2; // -1 reopens the original in-memory PNG.
 };
 struct PageReply
 {
@@ -42,7 +43,7 @@ struct Comparison
     Offset generation;
     std::vector<Candidate> candidates;
 };
-using Reply = std::variant<Snapshot, PageReply, Comparison>;
+using Reply = std::variant<Snapshot, PageReply, Comparison, PngReply>;
 
 } // namespace dacoviewer
 #endif

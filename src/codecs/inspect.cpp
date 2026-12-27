@@ -1,4 +1,5 @@
 #include "inspect.h"
+#include "pngdata.h"
 namespace dacoviewer {
 bool RangeInput::fill(Page &page, Offset offset) noexcept
 {
@@ -145,13 +146,14 @@ void Inspection::nested(Format format, const std::vector<Range> &segments, Offse
         return;
     Limits budget = limits;
     budget.records = a.remainingRecords(limits) / 2;
-    if (!parent || !budget.records || limits.output <= a.delivered) {
+    if (((!parent || !budget.records) && !a.pngData) || limits.output <= a.delivered) {
         a.description += " · Child trace unavailable within budget";
         return;
     }
     budget.preview = 0;
     budget.output -= a.delivered;
-    std::vector<Offset> starts;
+    std::vector<Offset> zipStarts;
+    auto &starts = a.pngData ? a.pngData->starts : zipStarts;
     Analysis decoded;
     if (ranges) {
         // ZIP has one contiguous payload. Keep its absolute position in
@@ -165,23 +167,37 @@ void Inspection::nested(Format format, const std::vector<Range> &segments, Offse
         starts.push_back(0);
         decoded = analyze(*child, format, budget, stop);
     } else {
-        Bytes data;
-        size_t size = 0;
+        auto &png = *a.pngData;
+        if (png.header.filtered_bytes_ > budget.output) {
+            a.description += " · Child trace unavailable within budget";
+            return;
+        }
         for (auto part : segments) {
-            if (!part.length() || part.end > bytes.size() || part.length() > bytes.size() - size)
-                return;
-            size += size_t(part.length());
+            starts.push_back(png.summary.zlib * 8);
+            png.summary.zlib += part.length();
         }
-        data.reserve(size);
-        for (auto segment : segments) {
-            if (!active())
-                return;
-            starts.push_back(data.size() * 8);
-            auto part = Wire(bytes).subspan(size_t(segment.begin), size_t(segment.length()));
-            data.insert(data.end(), part.begin(), part.end());
+        budget.preview = size_t(png.header.filtered_bytes_);
+        if (limits.observe) {
+            png.trace.remaining = std::min<size_t>(8 << 20, a.remainingMetadata(limits) / 4);
+            a.extraMetadata += png.trace.remaining;
+            budget.records = a.remainingRecords(limits) / 2;
+            budget.pngTrace = &png.trace;
         }
-        Memory child(std::move(data));
+        // The temporary child tree can coexist with the physical records.
+        budget.metadata = a.remainingMetadata(limits) / 2;
+        IdatSource child(png);
         decoded = analyze(child, format, budget, stop);
+        if (decoded.status == Status::Complete && active()) {
+            png.rows = std::move(decoded.preview);
+            png.raster = std::move(a.preview);
+
+            if (!png.reconstruct(stop)) {
+                if (active())
+                    a.fail(Status::Internal, "PNG scanline reconstruction mismatch");
+                return;
+            }
+            a.png = std::make_shared<PngSummary>(png.summary);
+        }
     }
     if (!active())
         return;
@@ -211,7 +227,7 @@ void Inspection::nested(Format format, const std::vector<Range> &segments, Offse
             auto wire = segments[i].begin * 8 + at - starts[i];
             bool whole = at == event.bits.begin && next == event.bits.end;
             Node n{ 0,
-                    parent,
+                    a.pngData ? a.pngData->parents[i] : parent,
                     event.kind,
                     whole ? event.label : event.label + " (fragment)",
                     { wire, wire + next - at },

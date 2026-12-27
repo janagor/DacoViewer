@@ -48,13 +48,22 @@ void inspectDrl(Source &source, Analysis &a, const Limits &limits, StopToken sto
     reconcile(a);
 #endif
 }
+namespace {
+constexpr size_t recordCost = sizeof(Node) + 160;
+}
+size_t Analysis::remainingMetadata(const Limits &limits) const
+{
+    if (extraMetadata > limits.metadata)
+        return 0;
+    auto bytes = limits.metadata - size_t(extraMetadata);
+    return nodes.size() <= bytes / recordCost ? bytes - nodes.size() * recordCost : 0;
+}
 size_t Analysis::remainingRecords(const Limits &limits, size_t extra) const
 {
-    if (extraMetadata > limits.metadata || extra > limits.metadata - extraMetadata)
+    auto bytes = remainingMetadata(limits);
+    if (extra > bytes || nodes.size() >= limits.records)
         return 0;
-    auto bytes = limits.metadata - size_t(extraMetadata) - extra;
-    auto cap = std::min(limits.records, bytes / (sizeof(Node) + 160));
-    return cap > nodes.size() ? cap - nodes.size() : 0;
+    return std::min(limits.records - nodes.size(), (bytes - extra) / recordCost);
 }
 void Analysis::omit(Offset sequence, Offset count)
 {

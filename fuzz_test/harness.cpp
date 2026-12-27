@@ -1,4 +1,4 @@
-#include <dacoviewer/analysis.h>
+#include <dacoviewer/png.h>
 #include <cstdlib>
 
 using namespace dacoviewer;
@@ -34,6 +34,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *input, size_t size)
     limits.dictionary = 4096;
     if ((input[0] & 31) < 16)
         format = Format(unsigned(Format::Zip) + (input[0] & 31));
+#  elif defined(FUZZ_png)
+    format = Format::Png;
 #  elif defined(FUZZ_decoder)
     format = Format::Drl;
 #  elif defined(FUZZ_deflate)
@@ -42,6 +44,23 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *input, size_t size)
     format = Format::Gzip;
 #  endif
     auto result = analyze(source, format, limits);
+#  if defined(FUZZ_png)
+    if (result.pngData) {
+        PngQuery q;
+        q.pixel = { result.width - 1, result.height - 1, result.png->channels - 1,
+                    unsigned(result.png->depth == 16) };
+        q.width = q.height = 16;
+        auto reply = explainPng(*result.pngData, q);
+        if (reply.filtered >= result.png->filtered || !reply.token.output.contains(reply.filtered))
+            std::abort();
+        for (auto part : reply.fragments) {
+            q.locate = Locate::FileBit;
+            q.at = part.begin;
+            if (explainPng(*result.pngData, q).token.sequence != reply.token.sequence)
+                std::abort();
+        }
+    }
+#  endif
     if (result.delivered > limits.output || result.verified > result.delivered
         || result.nodes.size() > limits.records)
         std::abort();

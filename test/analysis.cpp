@@ -885,3 +885,34 @@ TEST_CASE("a source invalidated after reading discards all derived analysis")
     verify(gzipMember(), Format::Gzip);
 #endif
 }
+TEST_CASE("PNG worker messages keep query identity and physical range precision")
+{
+    PngQuery q;
+    q.generation = 1ULL << 48;
+    q.run = q.generation + 1;
+    q.request = UINT64_MAX - 1;
+    q.locate = Locate::FileBit;
+    q.at = (1ULL << 55) + 3;
+    protocol::Writer request;
+    protocol::query(request, q);
+    protocol::Reader in{ request.bytes };
+    PngQuery read;
+    protocol::query(in, read);
+    CHECK(in.done());
+    CHECK(read == q);
+    PngReply reply;
+    reply.request = q.request;
+    reply.fragments = { { q.at, q.at + 3 }, { q.at + 99, q.at + 103 } };
+    protocol::Writer output;
+    protocol::pngReply(output, reply);
+    protocol::Reader packet{ output.bytes };
+    PngReply decoded;
+    protocol::pngReply(packet, decoded);
+    CHECK(packet.done());
+    CHECK(decoded.request == q.request);
+    CHECK(decoded.fragments == reply.fragments);
+    output.bytes.pop_back();
+    protocol::Reader truncated{ output.bytes };
+    protocol::pngReply(truncated, decoded);
+    CHECK_FALSE(truncated.done());
+}
