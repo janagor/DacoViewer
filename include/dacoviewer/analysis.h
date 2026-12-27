@@ -124,6 +124,8 @@ struct Analysis
     Offset consumed = 0, logicalBits = 0, reserved = 0, decoded = 0, delivered = 0, verified = 0;
     Offset validatedFrames = 0, blocks = 0, members = 0;
     int code = 0, field = 0;
+    // The owning worker may retry the trace against a retained parent.
+    bool childReadFailed = false;
     size_t remainingRecords(const Limits &limits, size_t extra = 0) const;
     void omit(Offset sequence, Offset count = 1);
     Offset add(Node node, const Limits &limits);

@@ -204,8 +204,8 @@ void Controller::poll()
         if (snapshot->generation != m_generation)
             continue;
 #ifdef __EMSCRIPTEN__
-        if (snapshot->status == Status::Io
-            || (snapshot->status == Status::Limit && !snapshot->size))
+        if (!snapshot->size
+            && (snapshot->status == Status::Io || snapshot->status == Status::Limit))
             m_path = QUrl();
 #endif
         m_input.reset(m_generation, snapshot->size);
@@ -403,7 +403,7 @@ QString Controller::summary() const
     if (!m_snapshot)
         return m_message;
     const auto &a = *m_snapshot;
-    if (a.status == Status::Io) {
+    if (a.status == Status::Io && !a.size) {
         auto label = m_requestedUnit ? QString("Selection %1 · ").arg(m_requestedUnit) : QString();
         return label + QString::fromStdString(a.diagnostic);
     }

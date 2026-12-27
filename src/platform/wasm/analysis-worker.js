@@ -67,7 +67,9 @@ async function drain(module) {
                 const status = await module.ccall("openLocal", "number", ["number","number","number"],
                     [job.file.size, job.format, job.detail || 0], {async:true});
                 if (generation !== job.id || module.cancelled) continue;
-                if (status < 0 || module.readFailed) {
+                // An optional child trace can fail after a complete archive
+                // selection. Publish its diagnostic and keep the File for retry.
+                if (status < 0 || (module.readFailed && !module._retryableChildRead())) {
                     sessionError(module, job.id, module.readFailed ? "read" : "size");
                     continue;
                 }

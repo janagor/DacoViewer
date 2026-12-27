@@ -194,6 +194,7 @@ void Inspection::nested(Format format, const std::vector<Range> &segments, Offse
     if (decoded.status != Status::Complete) {
         // Keep the validated parent index and output. A failed child read
         // must still suspend or fail the inspection so the caller can retry.
+        a.childReadFailed = decoded.status == Status::Io;
         a.fail(decoded.status, "Child trace · " + decoded.diagnostic);
         return;
     }

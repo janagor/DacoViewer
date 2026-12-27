@@ -93,6 +93,10 @@ EMSCRIPTEN_KEEPALIVE int openLocal(double size, unsigned format, double at)
     input = std::make_unique<Blob>(Offset(size));
     return inspect(format);
 }
+EMSCRIPTEN_KEEPALIVE int retryableChildRead()
+{
+    return current && current->status == Status::Io && current->childReadFailed;
+}
 EMSCRIPTEN_KEEPALIVE void closeLocal()
 {
     current.reset();

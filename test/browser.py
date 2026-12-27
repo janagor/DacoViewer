@@ -16,12 +16,23 @@ from playwright.sync_api import sync_playwright
 # the listener before importing the production worker so it sees each open.
 fault_worker = """
 const Reader = self.FileReaderSync;
-let failAt = 0, calls = 0, fault;
+let failAt = 0, calls = 0, fault, childFailed = false;
 addEventListener("message", ({data}) => {
     if (data.type === "open") {
         fault = data.file.name;
         calls = 0;
         failAt = fault === "first" ? 1 : fault === "later" ? 2 : 0;
+        if (fault === "child") {
+            // Fail exactly the nested DEFLATE slice once across generations.
+            const file = data.file, slice = file.slice.bind(file);
+            file.slice = (start, end) => {
+                if (!childFailed && start === 73 && end === 79) {
+                    childFailed = true;
+                    failAt = calls + 1;
+                }
+                return slice(start, end);
+            };
+        }
         if (fault === "sparse") {
             // Insert a virtual hole after the BigTIFF header. Keep the real
             // worker reader, Blob slicing, protocol and Qt picker in the test.
@@ -279,6 +290,27 @@ def faults(browser, url):
     page.wait_for_timeout(200)
     page.mouse.click(503, 653)
     check_selection(page, True)
+    assert page.evaluate("sessionErrors.shift()") == "read"  # Stale id injected above.
+    pick(page, "child", (Path(__file__).parent / "corpus" / "wide.zip").read_bytes())
+    page.wait_for_function("report.done", timeout=5000)
+    page.wait_for_timeout(400)
+    page.mouse.click(104, 210)
+    for status in (8, 0):
+        page.wait_for_timeout(400)
+        page.evaluate("resetReport()")
+        page.mouse.click(105, 772)
+        page.wait_for_function("report.done || sessionErrors.length", timeout=5000)
+        assert page.evaluate("!!bridge.file && !!bridge.id && !sessionErrors.length")
+        parts = page.evaluate("report.parts")
+        header = bytes(parts[0][1])
+        assert struct.unpack_from("<II", header, 8) == (6, status)
+        assert struct.unpack_from("<QQ", header, 80) == (4, 4)
+        assert struct.unpack_from("<I", header, 128) == (2,)
+        assert [bytes(buf) for k, buf in parts if k == 3] == [b"ABCD"]
+        records = b"".join(bytes(buf) for k, buf in parts if k == 2)
+        assert b"1  same" in records and b"2  same" in records
+        assert bool(list(packet_spans(parts))) == (status == 0)
+    page.wait_for_timeout(400)
     wide = bytearray((Path(__file__).parent / "corpus" / "wide.tif").read_bytes())
     for pos in (8, 164, 324, 344):
         wide[pos+3] = 1

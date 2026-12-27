@@ -1097,6 +1097,7 @@ TEST_CASE("ZIP child failures preserve the parent index and selected payload")
         CAPTURE(status, a.diagnostic, a.description);
         REQUIRE(input.interrupted);
         CHECK(a.status == status);
+        CHECK(a.childReadFailed == (status == Status::Io));
         CHECK(!a.diagnostic.empty());
         CHECK(a.description.find("budget") == std::string::npos);
         CHECK(a.unit == 2);
