@@ -116,7 +116,7 @@ The script uses Python 3.13 (zipfile, tarfile, gzip, bz2, zlib and lzma),
 ImageMagick 7.1.2, zstd 1.5.7, Brotli 1.2.1, FLAC 1.5.0 and 7-Zip
 26.01. QOI, ZIP64 end records and the PNG chunk split are constructed
 explicitly. Regeneration intentionally creates duplicate ZIP names.
-On the recorded toolchain, regeneration reproduced all 56 files byte for
+On the recorded toolchain, regeneration reproduced all 57 files byte for
 byte. The script and tools are optional when using the checked-in bytes.
 
 The snapshots use [vectors.h](vectors.h). Forty-eight vectors cover all
@@ -155,6 +155,16 @@ second page and a third page that exceeds only the workspace allowance.
 Other cases cover a final global pax record and Brotli’s reserved window
 extension.
 
+[trace.png](corpus/trace.png) delivers 8 MiB of RGBA. Its nested zlib
+trace processes another 8 MiB plus 1,024 filter bytes. This fits the
+browser work budget. A native check with a 16 MiB work budget verifies
+that the image remains available when the trace exceeds that budget.
+The ZIP tests inject cancellation, pending reads and I/O errors at the
+start of the second entry’s nested DEFLATE slice and retry the selection.
+The Qt test verifies that a literal `%1%2` entry name leaves the value
+and bit ranges intact. Truncated and invalid FLAC headers must produce
+no inferred PCM layout.
+
 Local checks used dacoexec `3f6c735b0a4b9898bdbc324ff3d38d5e64e54b3f`,
 Qt 6.11.0, Clang 22.1.5, GCC 15.3 and Emscripten 4.0.7. Follow the
 [dependency instructions](../README_dependencies.md) before configuring.
@@ -171,8 +181,8 @@ ctest --test-dir out/build/expanded-thread --output-on-failure -R 'rapid|interru
 ```
 
 The two core presets each passed 22 checks. Both codec-enabled Qt builds
-passed 80 checks, including the offscreen viewer and model tests. ASan
-and UBSan with fuzz smoke tests passed 83 checks. The four targeted
+passed 83 checks, including the offscreen viewer and model tests. ASan
+and UBSan with fuzz smoke tests passed 86 checks. The four targeted
 TSan checks passed. QML lint, QDoc and an
 offscreen launch of the installed binary passed. GCC reported LP64 cast
 warnings. The [FLAC diagnostic](../plan_fix_dacoexec.md) is resolved.
@@ -189,14 +199,13 @@ and waveform colors. No post-start requests were
 recorded. The expansion test reached a worker heap of 29,360,128 bytes
 with a sampled stack of 10,176 bytes and 67,570 input bytes copied.
 Ten further small reopens left the heap size unchanged. Larger inputs may
-require more storage than
-these fixtures. Timings are individual observations during concurrent
-native builds and tests.
+require more storage than these fixtures. Timings are individual
+observations during concurrent native builds and tests.
 
 | Browser | Startup | First page on a repeated open | Cancel response |
 | --- | --- | --- | --- |
-| Firefox 162.0.1 | 870 ms | <1 ms | 12 ms |
-| Chromium 161.0.8219.4 | 752 ms | 0.7 ms | 12.2 ms |
+| Firefox 162.0.1 | 749 ms | <1 ms | 12 ms |
+| Chromium 161.0.8219.4 | 1257 ms | 0.8 ms | 11.7 ms |
 
 Linux visible-window interaction, other native platforms, mobile browsers
 and cross-version compatibility outside the recorded toolchains remain

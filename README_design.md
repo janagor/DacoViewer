@@ -96,9 +96,15 @@ to a selection. An unavailable unit leaves the decoded view empty.
 
 One level of nested DEFLATE inspection is available for selected compressed
 ZIP files and PNG IDAT sequences. Child output consumes the remaining
-output allowance. Child records use at most half the remaining record
-slots before translation. Split fields become physical fragments, omitting
-any exact output claim for an individual fragment. PNG filtered scanline
+analysis allowance after the selected bytes or raster have been delivered.
+The 16 MiB image limit applies to raster storage. Filtered IDAT bytes
+can use the remaining work allowance, including the filter byte on each
+row. When the child exceeds its budget the parent still opens with a
+trace limit message. A pending read, I/O failure or cancellation propagates
+to the inspection while retaining the parent index for an unchanged source.
+Child records use at most half the remaining slots before translation.
+Split fields become physical fragments, omitting any exact output claim
+for an individual fragment. PNG filtered scanline
 bytes have no direct output link to the reconstructed samples.
 Nested framing totals use traced leaves, with sequence and membership
 retained across physical fragments. QOI opcodes contribute their own
