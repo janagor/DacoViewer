@@ -448,12 +448,12 @@ QString Controller::detail() const
     if (!m_selected)
         return "Select a field or byte to inspect its location.";
     auto &n = *m_selected;
-    QString text = QString("%1   ·   value %2\nInput bits [%3, %4)   ·   %5 bits")
-                           .arg(QString::fromUtf8(n.label.data(), qsizetype(n.label.size())))
-                           .arg(n.value)
-                           .arg(n.bits.begin)
-                           .arg(n.bits.end)
-                           .arg(n.bits.length());
+    QString text = QString::fromStdString(n.label);
+    text += QString("   ·   value %1\nInput bits [%2, %3)   ·   %4 bits")
+                    .arg(n.value)
+                    .arg(n.bits.begin)
+                    .arg(n.bits.end)
+                    .arg(n.bits.length());
     if (n.output.length())
         text += QString("\nOutput [%1, %2)   ·   %3")
                         .arg(n.output.begin)

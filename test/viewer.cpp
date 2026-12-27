@@ -151,6 +151,15 @@ int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
         } else {
             wire[format == Format::Zip ? 35 : 32] ^= Byte{ 1 };
         }
+        if (format == Format::Zip) {
+            // A literal percent in either copy of the archive name must
+            // survive the detail pane's numeric formatting.
+            for (auto at : { 69u, 175u }) {
+                wire[at] = wire[at + 2] = Byte{ '%' };
+                wire[at + 1] = Byte{ '1' };
+                wire[at + 3] = Byte{ '2' };
+            }
+        }
         QFile file(directory.filePath("selection.bin"));
         if (!file.open(QIODevice::WriteOnly)
             || file.write(reinterpret_cast<const char *>(wire.data()), qint64(wire.size()))
@@ -165,6 +174,10 @@ int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
             if (!selectUnit(2) || !finish() || !controller.summary().contains("Entry 2")
                 || !controller.canInspect() || !controller.detail().startsWith("2  "))
                 return 27;
+            if (format == Format::Zip
+                && !controller.detail().startsWith(
+                        "2  %1%2   ·   value 2\nInput bits [1032, 1432)   ·   400 bits"))
+                return 28;
         }
     }
 #endif
