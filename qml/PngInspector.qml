@@ -34,7 +34,13 @@ FocusScope {
     }
     readonly property int planeHeight: Math.max(1, (narrow ? extent : panes.height) - (shortImage ? 0 : 38))
     property int alphabet: 1
-    readonly property var stages: ["Pixel", "Filter", "Row bytes", "LZ77", "Huffman / block", "IDAT"]
+    // The same mapping converts either way between stage and visible step.
+    function reverseIfDecoding(index: int): int {
+        return candidate ? index : 5 - index;
+    }
+    readonly property int stepIndex: reverseIfDecoding(stage)
+    readonly property var stages: candidate ? ["Pixel", "Filtering", "Scanline bytes", "LZ77 matching", "Huffman encoding", "IDAT"] : ["Pixel", "Unfiltering", "Scanline bytes", "LZ77 expansion", "Huffman decoding", "IDAT"]
+    readonly property var shortStages: ["Pixel", candidate ? "Filter" : "Unfilter", "Rows", "LZ77", "Huffman", "IDAT"]
     readonly property var info: controller.png
     readonly property var p: controller.point
     readonly property bool narrow: width < 1000
@@ -42,7 +48,8 @@ FocusScope {
     readonly property color muted: "#a8bed6"
     readonly property var filters: ["None", "Sub", "Up", "Average", "Paeth"]
     readonly property bool candidate: info.filter >= 0
-    property int stage: 0
+    readonly property bool encodingRequested: controller.busy ? info.pendingFilter >= 0 : candidate
+    property int stage: 5
     property bool unsignedBytes: false
     property bool overlay: false
     property real scaleFactor: 0
@@ -50,10 +57,23 @@ FocusScope {
     property real cy: info.height / 2
     readonly property var breadcrumb: controller.breadcrumb.x === undefined ? null : controller.breadcrumb
     property bool advancing: false
+    property bool awaitingPoint: false
+    readonly property bool relativeReady: unit.currentIndex === 0 || !controller.selectionPending
     property real revealByte: -1
+    property real phase: 1
+    NumberAnimation on phase {
+        id: flow
+        running: false
+        from: 0
+        to: 1
+        duration: play.interval * 0.8
+    }
+    onFrameChanged: if (play.running && unit.currentIndex === 0 && !awaitingPoint)
+        flow.restart()
     readonly property var cursor: controller.sampleCursor
-    property int frame: candidate ? 0 : 5
-    readonly property int planeWidth: narrow ? panes.width : extent
+    property int position: 0
+    readonly property int frame: unit.currentIndex === 0 ? stepIndex : position
+    readonly property int planeWidth: narrow ? panes.width - (shortImage ? imageTools.implicitWidth + 6 : 0) : extent
     readonly property real fit: Math.min(planeWidth / info.width, (inspector.planeHeight) / info.height)
     readonly property real zoom: Math.max(0.000001, scaleFactor || fit)
     readonly property real ox: origin(planeWidth, info.width, cx)
@@ -70,15 +90,15 @@ FocusScope {
             return;
         controller.viewport(Math.max(0, Math.floor(-ox / zoom)), Math.max(0, Math.floor(-oy / zoom)), Math.ceil(planeWidth / zoom / step) + 1, Math.ceil((inspector.planeHeight) / zoom / step) + 1, step);
     }
-    onExplorerChanged: if (!explorer)
+    onExplorerChanged: if (!explorer && !controller.busy)
         workspace = 0
     onStageChanged: {
         if (stage !== 2)
             controller.rowWindow(-1);
         if (stage !== 1)
             estimate.checked = false;
-        if (unit.currentIndex === 0)
-            frame = candidate ? stage : 5 - stage;
+        if (stage !== 4)
+            workspace = 0;
     }
     onOxChanged: repaint.restart()
     onOyChanged: repaint.restart()
@@ -116,6 +136,8 @@ FocusScope {
         select(x, y, -1, 0, w, h);
     }
     function move(dx: int, dy: int) {
+        if (controller.busy)
+            return;
         const x = Math.max(0, Math.min(info.width - 1, cursor.x + dx));
         const y = Math.max(0, Math.min(info.height - 1, cursor.y + dy));
         select(x, y, cursor.channel, cursor.byte, 1, 1);
@@ -145,7 +167,7 @@ FocusScope {
     Keys.onDownPressed: move(0, 1)
     Shortcut {
         sequence: "Escape"
-        enabled: inspector.visible
+        enabled: inspector.visible && !inspector.controller.busy
         onActivated: {
             if (inspector.workspace)
                 inspector.workspace = 0;
@@ -189,24 +211,42 @@ FocusScope {
             // Let the stage update its own codebook, path and bit fields first.
             if (inspector.revealByte >= 0)
                 Qt.callLater(inspector.focusProducer);
-            if (!inspector.p.pinned || inspector.p.error)
+            const requested = inspector.awaitingPoint;
+            inspector.awaitingPoint = false;
+            if (!inspector.p.pinned || inspector.p.error) {
+                if (requested)
+                    play.stop();
                 return;
+            }
             const p = inspector.p;
-            if (p.blockOnly && unit.currentIndex !== 4)
+            if (p.blockOnly && unit.currentIndex !== 0 && unit.currentIndex !== 4)
                 return;
             if (unit.currentIndex === 1 && !p.markerOnly)
-                inspector.frame = p.sequence;
+                inspector.position = p.sequence;
             if (unit.currentIndex === 2)
-                inspector.frame = p.row;
+                inspector.position = p.row;
             if (unit.currentIndex === 3)
-                inspector.frame = Math.max(0, p.token - 1);
+                inspector.position = Math.max(0, p.token - 1);
             if (unit.currentIndex === 4)
-                inspector.frame = Math.max(0, p.block - 1);
+                inspector.position = Math.max(0, p.block - 1);
+            // Give the accepted point a full interval, however long its
+            // lookup took. Viewport refreshes leave playback untouched.
+            if (requested && play.running)
+                play.restart();
+        }
+        function onChanged() {
+            if (inspector.controller.busy) {
+                play.stop();
+                estimate.checked = false;
+                inspector.position = 0;
+            }
         }
         function onPinned() {
             inspector.revealByte = -1;
-            if (!inspector.advancing)
+            if (!inspector.advancing) {
+                inspector.awaitingPoint = false;
                 play.stop();
+            }
         }
     }
     component Caption: PngLabel {}
@@ -303,32 +343,62 @@ FocusScope {
             Layout.fillWidth: true
             spacing: 4
             Action {
-                text: "Inspect file"
-                highlighted: !inspector.candidate && !estimate.checked
-                onClicked: {
-                    estimate.checked = false;
-                    inspector.controller.pngRun(-1);
-                }
+                objectName: "pngDecompression"
+                text: "Decompression"
+                highlighted: !inspector.encodingRequested
+                onClicked: inspector.controller.pngRun(-1)
+            }
+            Action {
+                objectName: "pngCompression"
+                text: "Compression"
+                enabled: !inspector.controller.browser
+                highlighted: inspector.encodingRequested
+                onClicked: if (!highlighted)
+                    inspector.controller.pngRun(policy.currentIndex)
+            }
+            Caption {
+                visible: policy.visible && !inspector.narrow
+                text: "Filter"
             }
             ComboBox {
                 id: policy
-                visible: !inspector.controller.browser
+                objectName: "pngPolicy"
+                // A failed attempt restores the original. Keep another filter within reach.
+                visible: inspector.encodingRequested || !!inspector.info.failure
+                enabled: !inspector.controller.busy
                 model: inspector.filters
-                currentIndex: Math.max(0, inspector.info.filter)
-                implicitWidth: 112
+                currentIndex: 4
+                implicitWidth: 105
                 implicitHeight: 32
+                font.pixelSize: 13
             }
             Action {
-                visible: !inspector.controller.browser
-                text: "Experiment"
-                highlighted: inspector.candidate
-                onClicked: {
-                    estimate.checked = false;
-                    inspector.controller.pngRun(policy.currentIndex);
+                objectName: "pngEncode"
+                visible: policy.visible
+                enabled: !inspector.controller.busy
+                text: "Encode"
+                onClicked: inspector.controller.pngRun(policy.currentIndex)
+            }
+            Caption {
+                objectName: "pngRunStatus"
+                Layout.fillWidth: true
+                maximumLineCount: 2
+                elide: Text.ElideRight
+                font.pixelSize: inspector.narrow ? 12 : 13
+                color: inspector.info.failure ? "#ffac91" : inspector.accent
+                text: {
+                    if (inspector.controller.busy)
+                        return inspector.encodingRequested ? "Verifying " + inspector.filters[inspector.info.pendingFilter] : "Restoring…";
+                    if (inspector.info.failure)
+                        return inspector.info.failure;
+                    if (!inspector.candidate)
+                        return inspector.controller.browser ? "Original PNG · Encoding requires desktop" : "Original PNG";
+                    return "Active " + inspector.filters[inspector.info.filter] + (policy.currentIndex !== inspector.info.filter ? " · Pending " + policy.currentText : " · Verified");
                 }
             }
             Action {
                 id: estimate
+                enabled: !inspector.controller.busy
                 checkable: true
                 objectName: "pngAdaptive"
                 text: "Adaptive estimate"
@@ -337,57 +407,38 @@ FocusScope {
                     inspector.stage = 1;
                 }
             }
-            Item {
-                Layout.fillWidth: true
-            }
-            Action {
-                text: "Fit"
-                onClicked: inspector.scaleFactor = 0
-            }
-            Action {
-                text: "1:1"
-                onClicked: inspector.scaleFactor = 1
-            }
-            Action {
-                text: "−"
-                onClicked: inspector.scaleFactor = Math.max(Math.min(1, inspector.fit), inspector.zoom / 2)
-            }
-            Action {
-                text: "+"
-                onClicked: {
-                    if (inspector.p.pinned && !inspector.p.blockOnly)
-                        inspector.center(inspector.cursor.x, inspector.cursor.y);
-                    inspector.scaleFactor = Math.min(Math.max(128, inspector.fit * 8), inspector.zoom * 2);
-                }
-            }
-            Action {
-                visible: inspector.info.adam === true
-                text: "Adam7"
-                checkable: true
-                onToggled: inspector.overlay = checked
-            }
         }
         GridLayout {
             id: stageBar
             Layout.fillWidth: true
-            columns: inspector.narrow ? 3 : 6
+            columns: 6
+            enabled: !inspector.controller.busy
             columnSpacing: 4
             rowSpacing: 2
             Repeater {
-                model: inspector.stages
+                model: 6
                 delegate: Action {
                     id: stageButton
                     required property int index
-                    required property string modelData
+                    readonly property int operation: inspector.reverseIfDecoding(index)
+                    readonly property bool completed: index < inspector.stepIndex
+                    readonly property string name: inspector.stages[operation]
                     Layout.fillWidth: true
                     Layout.preferredWidth: 140
                     objectName: "pngStage" + index
-                    highlighted: inspector.stage === index
-                    text: (index + 1) + "   " + modelData + (index < 5 ? "   →" : "")
+                    highlighted: inspector.stepIndex === index
+                    Accessible.name: (index + 1) + " " + name + (completed ? " completed" : highlighted ? " current" : " upcoming")
+                    ToolTip.delay: 650
+                    ToolTip.visible: hovered
+                    ToolTip.text: Accessible.name
+                    text: (completed ? "✓ " : highlighted ? "▶ " : "") + (index + 1) + " " + (inspector.width < 1190 ? inspector.shortStages[operation] : name) + (index < 5 ? " →" : "")
+                    leftPadding: 1
+                    rightPadding: 1
+                    font.pixelSize: inspector.narrow ? 12 : 13
                     font.bold: highlighted
                     onClicked: {
                         play.stop();
-                        inspector.stage = index;
+                        inspector.stage = operation;
                         inspector.forceActiveFocus();
                     }
                     Rectangle {
@@ -395,33 +446,48 @@ FocusScope {
                         width: parent.width
                         height: 3
                         color: inspector.accent
-                        visible: stageButton.highlighted
+                        opacity: stageButton.highlighted ? 1 : 0.4
+                        visible: stageButton.highlighted || stageButton.completed
                     }
                 }
             }
         }
         Item {
             id: panes
+            enabled: !inspector.controller.busy
+            // Extent and split always measure the image share, even when
+            // the image is second. Keep heatmap and raster sizes identical.
+            readonly property int gap: inspector.explorer ? 10 : 8
+            readonly property int visual: inspector.full ? inspector.axis : inspector.axis - gap - inspector.extent
+            readonly property int imageStart: inspector.candidate ? 0 : visual + gap
+            readonly property int stageStart: inspector.full || !inspector.candidate ? 0 : inspector.extent + gap
+            readonly property int handle: inspector.candidate ? inspector.extent : visual
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.minimumHeight: inspector.minPanes
             Layout.preferredHeight: 400
             Plane {
+                id: imagePlane
+                x: inspector.narrow ? 0 : panes.imageStart
+                y: inspector.narrow ? panes.imageStart : 0
                 visible: !inspector.full
                 heat: false
             }
             RowLayout {
-                visible: !inspector.full && !inspector.shortImage
-                y: inspector.planeHeight + 3
-                width: inspector.planeWidth
+                id: imageTools
+                visible: !inspector.full
+                // In the short stacked layout keep controls beside the image.
+                x: inspector.shortImage ? inspector.planeWidth + 6 : imagePlane.x
+                y: imagePlane.y + (inspector.shortImage ? (inspector.planeHeight - height) / 2 : inspector.planeHeight + 3)
+                width: inspector.shortImage ? implicitWidth : inspector.planeWidth
                 height: 32
                 Caption {
-                    text: "Reconstructed"
-                    visible: inspector.planeWidth >= 540 && inspector.sample
+                    text: inspector.candidate ? "Source image" : "Reconstructed image"
+                    visible: !inspector.shortImage && inspector.planeWidth >= 510
                     font.bold: true
                 }
                 Image {
-                    visible: inspector.planeWidth >= 320
+                    visible: !inspector.shortImage && inspector.planeWidth >= 380
                     Layout.preferredWidth: 56
                     Layout.preferredHeight: 32
                     source: inspector.controller.thumbnail
@@ -440,17 +506,49 @@ FocusScope {
                 Caption {
                     Layout.fillWidth: true
                     color: inspector.accent
-                    text: inspector.p.markerOnly ? "Scanline " + inspector.p.row : inspector.sample ? "(" + inspector.p.x + ", " + inspector.p.y + ")" : "Reconstructed"
+                    visible: !inspector.shortImage
+                    text: inspector.planeWidth < 510 ? (inspector.candidate ? "Source" : "Result") : inspector.p.markerOnly ? "Scanline " + inspector.p.row : inspector.sample ? "(" + inspector.p.x + ", " + inspector.p.y + ")" : ""
                     elide: Text.ElideRight
                     maximumLineCount: 1
+                }
+                Action {
+                    objectName: "pngImageFit"
+                    text: "Fit"
+                    onClicked: inspector.scaleFactor = 0
+                }
+                Action {
+                    objectName: "pngImageActual"
+                    text: "1:1"
+                    onClicked: inspector.scaleFactor = 1
+                }
+                Action {
+                    objectName: "pngImageZoomOut"
+                    text: "−"
+                    onClicked: inspector.scaleFactor = Math.max(Math.min(1, inspector.fit), inspector.zoom / 2)
+                }
+                Action {
+                    objectName: "pngImageZoomIn"
+                    text: "+"
+                    onClicked: {
+                        if (inspector.p.pinned && !inspector.p.blockOnly)
+                            inspector.center(inspector.cursor.x, inspector.cursor.y);
+                        inspector.scaleFactor = Math.min(Math.max(128, inspector.fit * 8), inspector.zoom * 2);
+                    }
+                }
+                Action {
+                    visible: inspector.info.adam === true
+                    objectName: "pngImageAdam7"
+                    text: "Adam7"
+                    checkable: true
+                    onToggled: inspector.overlay = checked
                 }
             }
             MouseArea {
                 id: divider
                 objectName: "pngDivider"
                 visible: inspector.explorer && !inspector.workspace
-                x: inspector.narrow ? 0 : inspector.extent
-                y: inspector.narrow ? inspector.extent : 0
+                x: inspector.narrow ? 0 : panes.handle
+                y: inspector.narrow ? panes.handle : 0
                 width: inspector.narrow ? panes.width : 10
                 height: inspector.narrow ? 10 : panes.height
                 cursorShape: inspector.narrow ? Qt.SplitVCursor : Qt.SplitHCursor
@@ -459,13 +557,14 @@ FocusScope {
                 onPositionChanged: event => {
                     if (pressed) {
                         const at = mapToItem(panes, event.x, event.y);
-                        inspector.split = Math.max(0, Math.min(1, ((inspector.narrow ? at.y : at.x) - 5) / (inspector.axis - 10)));
+                        const share = ((inspector.narrow ? at.y : at.x) - 5) / (inspector.axis - 10);
+                        inspector.split = Math.max(0, Math.min(1, inspector.candidate ? share : 1 - share));
                     }
                 }
                 Keys.onPressed: event => {
                     const direction = event.key === (inspector.narrow ? Qt.Key_Up : Qt.Key_Left) ? -1 : event.key === (inspector.narrow ? Qt.Key_Down : Qt.Key_Right) ? 1 : 0;
                     if (direction) {
-                        inspector.split = (inspector.extent + 20 * direction) / (inspector.axis - 10);
+                        inspector.split = (inspector.extent + (inspector.candidate ? 20 : -20) * direction) / (inspector.axis - 10);
                         event.accepted = true;
                     }
                 }
@@ -478,10 +577,11 @@ FocusScope {
                 }
             }
             Rectangle {
-                x: inspector.full || inspector.narrow ? 0 : inspector.planeWidth + 10
-                y: inspector.full || !inspector.narrow ? 0 : inspector.extent + (inspector.explorer ? 10 : 8)
-                width: inspector.explorer ? panes.width - x : inspector.planeWidth
-                height: inspector.explorer ? panes.height - y : inspector.planeHeight + 38
+                objectName: "pngVisualization"
+                x: inspector.narrow ? 0 : panes.stageStart
+                y: inspector.narrow ? panes.stageStart : 0
+                width: inspector.narrow ? panes.width : panes.visual
+                height: inspector.narrow ? panes.visual : panes.height
                 color: "#162233"
                 clip: true
                 Loader {
@@ -501,7 +601,7 @@ FocusScope {
                     clip: true
                     anchors.fill: parent
                     anchors.topMargin: producerBar.height
-                    active: inspector.visible
+                    active: inspector.visible && !inspector.controller.busy
                     sourceComponent: {
                         if (inspector.stage === 1)
                             return heatStage;
@@ -546,6 +646,7 @@ FocusScope {
         }
         RowLayout {
             id: detailsBar
+            enabled: !inspector.controller.busy
             Layout.fillWidth: true
             Action {
                 id: details
@@ -571,7 +672,7 @@ FocusScope {
             id: detailsPane
             Layout.fillWidth: true
             Layout.preferredHeight: active ? Math.min(196, inspector.height * (inspector.narrow ? 0.16 : 0.26), inspector.explorer ? Math.max(48, inspector.spareHeight) : 196) : 0
-            active: details.checked
+            active: details.checked && !inspector.controller.busy
             sourceComponent: PngDetails {
                 controller: inspector.controller
                 stage: inspector.stage
@@ -580,9 +681,11 @@ FocusScope {
         }
         RowLayout {
             id: playbackBar
+            enabled: !inspector.controller.busy
             Action {
+                objectName: "pngBack"
                 text: "Back"
-                enabled: inspector.frame > 0
+                enabled: inspector.relativeReady && inspector.frame > 0
                 onClicked: {
                     play.stop();
                     inspector.advance(inspector.frame - 1);
@@ -591,19 +694,24 @@ FocusScope {
             Action {
                 text: play.running ? "Pause" : "Play"
                 objectName: "pngPlay"
+                enabled: play.running || inspector.relativeReady
                 onClicked: {
                     if (play.running)
                         play.stop();
                     else {
-                        if (inspector.frame === timeline.to || !inspector.p.pinned)
+                        if (inspector.frame === timeline.to || (!inspector.p.pinned && !inspector.controller.selectionPending))
                             inspector.advance(0);
+                        // Play may have just pinned the first sample, or the
+                        // user's selection may still be in flight.
+                        inspector.awaitingPoint = inspector.controller.selectionPending;
                         play.start();
                     }
                 }
             }
             Action {
+                objectName: "pngStep"
                 text: "Step"
-                enabled: inspector.frame < timeline.to
+                enabled: inspector.relativeReady && inspector.frame < timeline.to
                 onClicked: {
                     play.stop();
                     inspector.advance(inspector.frame + 1);
@@ -640,6 +748,7 @@ FocusScope {
             }
             ComboBox {
                 id: speed
+                objectName: "pngSpeed"
                 implicitWidth: 90
                 implicitHeight: 32
                 model: ["½×", "1×", "2×", "4×"]
@@ -650,7 +759,7 @@ FocusScope {
             id: footer
             Layout.fillWidth: true
             visible: inspector.showSummary
-            text: (unit.currentIndex === 0 ? inspector.candidate ? "Pixel → IDAT" : "IDAT → Pixel" : unit.currentText + " → next") + "     " + (inspector.info.stats || "")
+            text: (inspector.stepIndex + 1) + "/6  " + inspector.stages[inspector.stage] + "   ·   " + (inspector.info.stats || "")
             font.pixelSize: inspector.narrow ? 12 : 13
         }
     }
@@ -664,14 +773,14 @@ FocusScope {
         if (p.markerOnly && stage <= 1)
             return p.rowDescription;
         if (stage === 0)
-            return "Stored " + p.stored + "   ·   Display RGBA #" + p.rgba + (p.colors ? "   ·   " + p.colors : "");
+            return (candidate ? "Encoder input · " + p.stored : "Stored " + p.stored + " → Display RGBA #" + p.rgba) + (p.colors ? "   ·   " + p.colors : "");
         if (stage === 2)
-            return "Inflated @ " + p.at + "   ·   " + (p.packed || p.rowDescription || (p.combined ? p.stored : p.pixel)) + "   ·   " + p.intervals;
+            return (candidate ? "Assemble @ " : "Split inflated stream @ ") + p.at + "   ·   " + (p.packed || p.rowDescription || (p.combined ? p.stored : p.pixel)) + "   ·   " + p.intervals;
         if (stage === 3)
             return p.operation + "   ·   " + (p.copy || "");
         if (stage === 4)
-            return p.blockType + "   ·   " + (p.path || p.operation);
-        return p.logical || "Mapping unavailable";
+            return (p.blockType || "Block unavailable") + "   ·   " + (p.path || p.operation);
+        return p.logical ? (candidate ? "Write candidate · " : "Read original · ") + p.logical : "Mapping unavailable";
     }
     function explanation(): string {
         if (!p.pinned)
@@ -683,14 +792,20 @@ FocusScope {
         if (p.markerOnly && stage < 2)
             return "The filter applies to this pass row. A marker has no sample or color.";
         if (stage === 1 && p.combined)
-            return unsignedBytes ? "Residual bytes · 0–255" : "Signed residual + 128 · zero is mid-gray";
-        if (stage === 1 && unsignedBytes)
-            return p.prediction + " + " + p.residual + " mod 256 = " + p.result + " · residual 0x" + p.pixelBytes.find(b => b.at === p.at).hex;
+            return "Select a channel for predictor inputs.";
+        if (stage === 1 && candidate && phase < 0.67)
+            return "Subtract the predictor from the source byte.";
         if (stage === 1)
-            return "Predict " + p.prediction + " · residual " + (p.signedByte > 0 ? "+" : "") + p.signedByte + " · " + p.formula;
+            return (unsignedBytes ? "Residual " + p.residual : "Signed residual " + p.signedByte) + (p.filter === 4 ? " · Nearest wins. Ties prefer left, above, then corner." : "");
         if (stage === 3 && p.copyMarker)
-            return "Copy source · filter marker @ " + (p.at - p.distance) + " → " + p.at;
-        return ["Select a neighbor to move the center.", "", "Solid · selected bytes    Outline · same instruction", "Green · pixels produced by this instruction", "Highlighted path · selected instruction", "Open a fragment to reveal its file bits."][stage];
+            return (candidate ? "Match with " : "Copy source · ") + "filter marker @ " + (p.at - p.distance) + " → " + p.at;
+        if (stage === 3)
+            return candidate ? "Green · bytes represented by the recorded instruction" : "Green · pixels produced by this instruction";
+        if (stage === 4)
+            return !p.literalCode ? p.operation : candidate ? "Symbol → assigned code in transmission order" : "Follow bits from root to symbol";
+        if (stage === 5)
+            return candidate ? "Encoded bits → candidate IDAT chunks" : "IDAT chunks → logical zlib stream";
+        return stage === 2 ? "Solid · selected bytes    Outline · same instruction" : "Select a neighbor to move the center.";
     }
     Component {
         id: prompt
@@ -705,6 +820,7 @@ FocusScope {
     Component {
         id: pixelStage
         PngPixel {
+            phase: inspector.phase
             controller: inspector.controller
         }
     }
@@ -743,6 +859,7 @@ FocusScope {
     Component {
         id: rowStage
         PngRows {
+            phase: inspector.phase
             controller: inspector.controller
             onBrowsing: play.stop()
         }
@@ -750,6 +867,7 @@ FocusScope {
     Component {
         id: lzStage
         PngLz {
+            phase: inspector.phase
             controller: inspector.controller
             interval: play.interval
             playing: play.running
@@ -763,7 +881,7 @@ FocusScope {
             onResizeWorkspace: mode => inspector.workspace = mode
             controller: inspector.controller
             interval: play.interval
-            playing: play.running
+            playing: play.running && !inspector.awaitingPoint
             onBrowsing: play.stop()
             onAlphabetChanged: inspector.alphabet = alphabet
             Component.onCompleted: inspector.alphabet = alphabet
@@ -772,6 +890,7 @@ FocusScope {
     Component {
         id: fileStage
         PngBits {
+            phase: inspector.phase
             controller: inspector.controller
             onOpenFile: (offset, groupIndex) => inspector.openFile(offset, groupIndex)
             onBrowsing: play.stop()
@@ -785,11 +904,19 @@ FocusScope {
     }
     Timer {
         id: play
+        onRunningChanged: {
+            if (running && !inspector.awaitingPoint)
+                flow.restart();
+            else {
+                flow.stop();
+                inspector.phase = 1;
+            }
+        }
         objectName: "pngPlayback"
         interval: [1200, 600, 300, 150][speed.currentIndex]
         repeat: true
         onTriggered: {
-            if (inspector.controller.resolving)
+            if (inspector.awaitingPoint || inspector.controller.resolving)
                 return;
             if (inspector.frame >= timeline.to)
                 stop();
@@ -799,11 +926,12 @@ FocusScope {
     }
     function advance(i: int) {
         advancing = true;
-        frame = i;
+        awaitingPoint = unit.currentIndex !== 0;
         if (unit.currentIndex === 0) {
-            if (!p.pinned || p.blockOnly)
+            if (!controller.selectionPending && (!p.pinned || p.blockOnly))
                 selectArea(cursor.x, cursor.y, cursor.gw, cursor.gh);
-            stage = candidate ? i : 5 - i;
+            awaitingPoint = controller.selectionPending;
+            stage = reverseIfDecoding(i);
         } else if (unit.currentIndex === 1) {
             controller.locate(7, i);
         } else {
@@ -819,7 +947,7 @@ FocusScope {
                 spacing: 5
                 Column {
                     Repeater {
-                        model: ["Predictor", "Residual", "Result"]
+                        model: inspector.candidate ? ["Source", "− Predictor", "Residual"] : ["Predictor", "+ Residual", "Result"]
                         delegate: Caption {
                             required property string modelData
                             text: modelData
@@ -842,7 +970,12 @@ FocusScope {
                             horizontalAlignment: Text.AlignHCenter
                             verticalAlignment: Text.AlignVCenter
                             color: "#e5f1ff"
-                            text: prediction.modelData.name + "   " + prediction.modelData.prediction + "\n" + (!inspector.unsignedBytes && prediction.value > 0 ? "+" : "") + prediction.value + "\n" + prediction.modelData.result
+                            text: {
+                                const b = prediction.modelData;
+                                const residual = (!inspector.unsignedBytes && prediction.value > 0 ? "+" : "") + prediction.value;
+                                const terms = inspector.candidate ? [b.result, b.prediction, residual] : [b.prediction, residual, b.result];
+                                return b.name + "   " + terms[0] + "\n" + (inspector.phase >= 0.33 ? terms[1] : "") + "\n" + (inspector.phase >= 0.67 ? terms[2] : "");
+                            }
                         }
                         onClicked: inspector.controller.refine(modelData.channel, modelData.byte)
                     }
@@ -852,7 +985,7 @@ FocusScope {
                 visible: !inspector.p.combined
                 columns: 2
                 Repeater {
-                    model: ["Upper left", "Above", "Left", "Result"]
+                    model: ["Upper left", "Above", "Left", inspector.candidate ? "Source" : "Result"]
                     delegate: Action {
                         id: neighbor
                         required property string modelData
@@ -860,7 +993,7 @@ FocusScope {
                         readonly property int xByte: Math.max(1, 8 / inspector.info.depth)
                         readonly property int dx: index % 2 === 0 ? xByte * inspector.p.dx : 0
                         readonly property int dy: index < 2 ? inspector.p.dy : 0
-                        text: modelData + "  " + ([inspector.p.corner, inspector.p.above, inspector.p.left, inspector.p.result][index] ?? "")
+                        text: modelData + "  " + (index === 3 && !inspector.candidate && inspector.phase < 0.67 ? "…" : [inspector.p.corner, inspector.p.above, inspector.p.left, inspector.p.result][index] ?? "")
                         enabled: index !== 3 && !inspector.controller.resolving && inspector.p.x >= dx && inspector.p.y >= dy && !inspector.p.markerOnly
                         onClicked: {
                             inspector.controller.followPixel(inspector.p.x - dx, inspector.p.y - dy);
@@ -874,7 +1007,17 @@ FocusScope {
                     Layout.fillWidth: true
                     maximumLineCount: 2
                     elide: Text.ElideRight
-                    text: inspector.p.combined ? (inspector.p.filterName || "") + " · Select a channel for inputs" : (inspector.p.filterName || "") + " · " + (["predict zero", "use left", "use above", "floor((left + above) / 2)", "p = left + above − corner = " + (inspector.p.left + inspector.p.above - inspector.p.corner) + ". Nearest wins. Ties prefer left, above, then corner."][inspector.p.filter] || "")
+                    objectName: "pngEquation"
+                    text: {
+                        const p = inspector.p;
+                        if (p.combined)
+                            return p.filterName + " · " + (inspector.candidate ? "(Source − predictor) mod 256 = residual" : "(Predictor + residual) mod 256 = source");
+                        const rule = ["predict zero", "left", "above", "floor((left + above) / 2)", "left + above − corner = " + (p.left + p.above - p.corner)];
+                        const first = inspector.candidate ? p.result : p.prediction;
+                        const second = inspector.candidate ? " − " + p.prediction : " + " + p.residual;
+                        const partial = "(" + first + (inspector.phase < 0.33 ? " …" : second) + ") mod 256 = …";
+                        return p.filterName + " · " + rule[p.filter] + "\n" + (inspector.phase < 0.67 ? partial : p.formula);
+                    }
                 }
                 Action {
                     objectName: "pngFilterByte"

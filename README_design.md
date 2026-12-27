@@ -145,7 +145,15 @@ allows exact residual recovery by subtraction. Predictor lookup and
 adaptive estimates operate on bytes. Palette lookup, transparency and
 display scaling happen after extraction.
 
-The source generation remains stable across experiments. Each run has a
+The PNG inspector keeps one semantic stage across modes. In Compression
+the step index equals the stage index. In Decompression the step index
+is five minus the stage index. The split measures the image pane in both
+layouts. Switching runs pauses playback, clears stream-specific views
+and retains the viewport and selected sample. A native worker keeps the
+original data through superseded requests, including an interrupted
+restoration. A failed encode triggers restoration with a diagnostic.
+
+The source generation remains stable across runs. Each run has a
 fresh worker generation and each query a fresh serial number. Replies
 must match all three. PNG message version 3 uses binary 64-bit fields
 inside the version 2 worker envelope. Credit limits each transfer to a
@@ -170,7 +178,8 @@ Each viewport is assembled from sequential 512 × 512 tiles. At most one
 samples. A sample includes RGBA8, four residual slots in stored channel
 order for the chosen byte position, a pass ID and coverage flags.
 A newer request discards any unfinished frame. Both image panes share
-the completed buffer. The residual surface exists only during Filter.
+the completed buffer. The residual surface exists only during filtering
+or unfiltering.
 The session stores the return coordinate, optional channel, byte and
 region. For a combined selection, a concrete first-channel byte supplies
 the detailed instruction and file links. All stored bytes remain selected

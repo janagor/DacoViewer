@@ -7,6 +7,8 @@ Item {
     id: view
     objectName: "pngPixel"
     required property Session controller
+    readonly property bool encoding: controller.png.filter >= 0
+    required property real phase
     readonly property var p: controller.point
     readonly property var info: controller.png
     readonly property int size: Math.max(info.depth === 16 ? (p.combined ? 88 : 60) : (p.combined ? 66 : 47), Math.min(94, Math.floor((height - 50 - 25 * (p.values?.length || 0)) / 5)))
@@ -39,7 +41,7 @@ Item {
         }
         PngLabel {
             anchors.verticalCenter: parent.verticalCenter
-            text: view.info.depth + " bit" + (view.info.adam ? " · Pass " + view.p.pass : "")
+            text: (view.encoding ? "Source · " : "Display · ") + view.info.depth + " bit" + (view.info.adam ? " · Pass " + view.p.pass : "")
         }
     }
     Flickable {
@@ -74,6 +76,7 @@ Item {
                             anchors.margins: 1
                             objectName: "pngSwatch" + neighbor.index
                             color: view.extract(neighbor.modelData)
+                            opacity: view.encoding ? 1 : view.phase
                             border.width: neighbor.index === 12 ? 3 : hover.hovered ? 2 : 0
                             border.color: neighbor.index === 12 ? "#76ffe2" : "white"
                         }
@@ -124,7 +127,7 @@ Item {
                         Rectangle {
                             height: parent.height
                             radius: 3
-                            width: parent.width * bar.modelData / (Math.pow(2, view.info.depth) - 1)
+                            width: parent.width * (view.encoding ? view.phase : 1) * bar.modelData / (Math.pow(2, view.info.depth) - 1)
                             color: ({
                                     "R": "#fa8e90",
                                     "G": "#76e5c4",

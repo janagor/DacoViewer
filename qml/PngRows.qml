@@ -8,6 +8,8 @@ ColumnLayout {
     id: view
     objectName: "pngRows"
     required property Session controller
+    readonly property bool encoding: controller.png.filter >= 0
+    required property real phase
     signal browsing
     readonly property var p: controller.point
     readonly property var bytes: p.scan || []
@@ -31,7 +33,7 @@ ColumnLayout {
         PngLabel {
             Layout.fillWidth: true
             Layout.leftMargin: 8
-            text: "Inflated bytes · F = filter   ·   " + view.start + "–" + (view.start + view.bytes.length - 1)
+            text: (view.encoding ? "Assemble rows · F first" : "Split inflated bytes · F = filter") + "   ·   " + view.start + "–" + (view.start + view.bytes.length - 1)
         }
         PngButton {
             text: "‹ 96"
@@ -59,6 +61,7 @@ ColumnLayout {
     }
     ListView {
         id: list
+        cacheBuffer: 0
         objectName: "pngScanlines"
         Layout.fillWidth: true
         Layout.fillHeight: true
@@ -98,6 +101,7 @@ ColumnLayout {
                         readonly property bool focusedByte: modelData.at === view.p.at && (!view.p.combined || modelData.marker)
                         color: modelData.selected ? (active ? "#277765" : "#20584f") : active ? "#375074" : "transparent"
                         border.color: focusedByte ? "#76ffe2" : modelData.produced && !view.p.combined ? "#6999ad" : "transparent"
+                        opacity: view.encoding ? (modelData.at - view.start <= view.phase * view.bytes.length ? 1 : 0.25) : (modelData.marker || view.phase >= 0.45 ? 1 : 0.3)
                         border.width: focusedByte ? 2 : 1
                         PngLabel {
                             anchors.centerIn: parent

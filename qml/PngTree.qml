@@ -8,6 +8,7 @@ ColumnLayout {
     id: view
     objectName: "pngTree"
     required property Session controller
+    readonly property bool encoding: controller.png.filter >= 0
     required property bool playing
     required property int interval
     required property int workspace
@@ -20,6 +21,7 @@ ColumnLayout {
     readonly property string treeKey: controller.png.run + "/" + p.block + "/" + alphabet
     readonly property string instruction: treeKey + "/" + p.token + "/" + selected
     readonly property string selected: alphabet === 1 ? p.literalCode || "" : alphabet === 2 ? p.distanceCode || "" : ""
+    readonly property bool emitting: encoding && !inspecting && !!selected
     readonly property bool inspecting: prefix !== "-"
     readonly property string path: inspecting ? prefix : selected
     readonly property color accent: inspecting ? "#ffbc66" : "#76e5c4"
@@ -68,7 +70,7 @@ ColumnLayout {
     }
     function stepTo(n: int) {
         progress = Math.max(0, Math.min(n, path.length));
-        graph.reveal(path.slice(0, progress));
+        graph.reveal(emitting ? path : path.slice(0, progress));
     }
     function step(n: int) {
         browsing();
@@ -199,7 +201,7 @@ ColumnLayout {
         moving: moveMode.checked
         selected: view.selected
         inspected: view.prefix
-        progress: view.progress
+        progress: view.emitting ? view.selected.length : view.progress
         onInspect: code => {
             view.browsing();
             walk.stop();
@@ -221,6 +223,8 @@ ColumnLayout {
                 if (!view.path && !view.inspecting)
                     return (view.p.blockOnly ? "Empty block" : "No instruction here") + " · click a node to browse";
                 const label = view.loaded === view.treeKey ? graph.describe(view.path) : "";
+                if (view.emitting)
+                    return label + " → " + view.path.slice(0, view.progress) + "   ·   " + view.progress + "/" + view.path.length + " bits";
                 return (view.inspecting ? "Browse · " : "") + label + "   " + (view.path || "Root") + "   ·   " + view.path.length + (view.path.length === 1 ? " bit" : " bits");
             }
         }
@@ -266,7 +270,10 @@ ColumnLayout {
             objectName: "pngBitRoot"
             implicitWidth: 46
             implicitHeight: 26
-            text: "Root"
+            text: view.emitting ? "Symbol" : "Root"
+            font.pixelSize: view.emitting ? 11 : 13
+            leftPadding: 1
+            rightPadding: 1
             highlighted: !view.progress
             onClicked: view.step(0)
         }
@@ -280,7 +287,7 @@ ColumnLayout {
                 implicitHeight: 26
                 leftPadding: 2
                 rightPadding: 2
-                text: view.path[index]
+                text: view.emitting && !highlighted ? "·" : view.path[index]
                 highlighted: index < view.progress
                 background: Rectangle {
                     radius: 4

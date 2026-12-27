@@ -66,6 +66,8 @@ QVariantList bitGroups(const PngReply &r)
                         { "locations", locations },
                         { "name", name },
                         { "selected", selected },
+                        { "firstBit", int(begin - start) },
+                        { "bitCount", int(text.size()) },
                         { "bits", QString::fromStdString(text.substr(begin - start, end - begin)) },
                         { "logical", QString::number(begin) },
                         { "file", QString::number(wire / 8) },
@@ -102,7 +104,7 @@ QVariantList bitGroups(const PngReply &r)
     return groups;
 }
 QVariantMap pointDetails(const PngSummary &s, unsigned width, unsigned height, const PngReply &r,
-                         bool combined)
+                         bool combined, bool encoding)
 {
     auto c = channels(s);
     auto label = [&](unsigned channel, unsigned byte) {
@@ -180,7 +182,8 @@ QVariantMap pointDetails(const PngSummary &s, unsigned width, unsigned height, c
     if (r.isMarker) {
         auto row = s.adam ? QString("Adam7 pass %1 · pass row %2").arg(r.pass).arg(r.line)
                           : QString("Scanline %1").arg(r.row);
-        m["rowDescription"] = QString("%1 · %2 filter (%3) · inflated byte %4")
+        m["rowDescription"] = QString(encoding ? "%1 · %2 filter (%3) · marker byte %4"
+                                               : "%1 · %2 filter (%3) · inflated byte %4")
                                       .arg(row, filters.value(int(r.filter)))
                                       .arg(r.filter)
                                       .arg(r.marker);
@@ -267,7 +270,7 @@ QVariantMap pointDetails(const PngSummary &s, unsigned width, unsigned height, c
                              .arg(label(v.channel, v.byte))
                              .arg(r.sample);
         m["geometry"] = QString("%1scanline %2 · column %3 · stride to left %4 B\nRaster @ %5 · "
-                                "inflated @ %6")
+                                "scanline stream @ %6")
                                 .arg(s.adam ? QString("Adam7 pass %1 · ").arg(r.pass) : QString())
                                 .arg(r.line)
                                 .arg(r.col)
@@ -295,11 +298,16 @@ QVariantMap pointDetails(const PngSummary &s, unsigned width, unsigned height, c
         }
         int signedByte = r.residual < 128 ? int(r.residual) : int(r.residual) - 256;
         m["signedByte"] = signedByte;
-        m["formula"] = QString("%1 + (%2) mod 256 = %3 · residual 0x%4")
-                               .arg(r.prediction)
-                               .arg(signedByte)
-                               .arg(r.result)
-                               .arg(hex(r.residual));
+        m["formula"] = encoding ? QString("(%1 − %2) mod 256 = %3 · residual 0x%4")
+                                          .arg(r.result)
+                                          .arg(r.prediction)
+                                          .arg(r.residual)
+                                          .arg(hex(r.residual))
+                                : QString("(%1 + %2) mod 256 = %3 · residual 0x%4")
+                                          .arg(r.prediction)
+                                          .arg(r.residual)
+                                          .arg(r.result)
+                                          .arg(hex(r.residual));
     }
     QStringList scores;
     for (unsigned i = 0; i < 5; i++)
@@ -351,7 +359,8 @@ QVariantMap pointDetails(const PngSummary &s, unsigned width, unsigned height, c
         intervals << span(interval);
     m["intervals"] = intervals.join(" ");
     m["operation"] = t.number
-            ? QString("%1 #%2 · %3 · event %4 · output %5")
+            ? QString(encoding ? "%1 #%2 · %3 · event %4 · input %5"
+                               : "%1 #%2 · %3 · event %4 · output %5")
                       .arg(op(t))
                       .arg(t.number)
                       .arg(t.output.length() > 1 || samples > 1 ? "shared" : "direct")
@@ -359,17 +368,24 @@ QVariantMap pointDetails(const PngSummary &s, unsigned width, unsigned height, c
                       .arg(span(t.output))
             : QString("Producer unavailable");
     if (t.number) {
-        m["copy"] = t.distance
-                ? QString("Length %1 · distance %2 · %3 → %4 (+%5)%6")
-                          .arg(t.output.length())
-                          .arg(t.distance)
-                          .arg(r.copiedMarker
-                                       ? QString("filter marker @ %1").arg(r.filtered - t.distance)
-                                       : QString::number(r.filtered - t.distance))
-                          .arg(r.filtered)
-                          .arg(r.filtered - t.output.begin)
-                          .arg(t.distance < t.output.length() ? " · overlapping copy" : "")
-                : QString("%1 byte %2").arg(op(t)).arg(r.isMarker ? r.filter : r.residual);
+        if (!t.distance)
+            m["copy"] = QString("%1 byte %2").arg(op(t)).arg(r.isMarker ? r.filter : r.residual);
+        else if (encoding)
+            m["copy"] = QString("Repeated bytes %1 → length %2 · distance %3%4")
+                                .arg(span(t.output))
+                                .arg(t.output.length())
+                                .arg(t.distance)
+                                .arg(t.distance < t.output.length() ? " · overlap" : "");
+        else
+            m["copy"] = QString("Length %1 · distance %2 · %3 → %4 (+%5)%6")
+                                .arg(t.output.length())
+                                .arg(t.distance)
+                                .arg(r.copiedMarker ? QString("filter marker @ %1")
+                                                              .arg(r.filtered - t.distance)
+                                                    : QString::number(r.filtered - t.distance))
+                                .arg(r.filtered)
+                                .arg(r.filtered - t.output.begin)
+                                .arg(t.distance < t.output.length() ? " · overlapping copy" : "");
         QStringList paths;
         if (t.code.length()) {
             auto path = [&](unsigned alphabet, unsigned symbol, Range bits, Offset next) {
@@ -381,7 +397,7 @@ QVariantMap pointDetails(const PngSummary &s, unsigned width, unsigned height, c
                 QStringList branches;
                 for (auto ch : digits)
                     branches << QString(ch);
-                paths << QString("%1 %2 · %3 %4 · extra %5")
+                paths << QString(encoding ? "%1 %2 → %3 %4 · extra %5" : "%3 → %1 %2 %4 · extra %5")
                                  .arg(alphabet == 1 ? "Literal/length" : "Distance")
                                  .arg(symbol)
                                  .arg(branches.join(" › "))
@@ -458,9 +474,10 @@ QVariantMap Controller::png() const
                     .arg(counts.join(" · "));
     QString comparison = m_originalStats;
     if (m_filter >= 0)
-        comparison += QString(" · verified %1 · %2 ms encoding · 32 KiB IDAT · ancillary metadata "
-                              "omitted except transparency")
+        comparison += QString(" · Verified %1 PNG %2 B · IDAT bodies %3 B · %4 ms encoding")
                               .arg(filters[m_filter])
+                              .arg(m_snapshot->size)
+                              .arg(s.zlib)
                               .arg(m_snapshot->encodingMs, 0, 'f', 2);
     return { { "width", m_snapshot->width },
              { "height", m_snapshot->height },
@@ -468,6 +485,8 @@ QVariantMap Controller::png() const
              { "depth", s.depth },
              { "adam", bool(s.adam) },
              { "filter", m_filter },
+             { "pendingFilter", m_pendingFilter.value_or(-2) },
+             { "failure", m_pngFailure },
              { "stats", stats },
              { "distribution", distribution },
              { "comparison", comparison },
@@ -492,6 +511,8 @@ QVariantMap Controller::sampleCursor() const
 }
 void Controller::resetPoint()
 {
+    m_preservePan = false;
+    m_displayedSample.reset();
     m_selectionPending = false;
     m_pinned = false;
     m_hoverId = 0;
@@ -589,6 +610,7 @@ void Controller::selectPixel(int x, int y, int channel, int byte, int width, int
     m_pngScope.clear();
     emit pinned();
     m_pinned = true;
+    m_preservePan = false;
     m_selectionPending = true;
     m_query.combined = channel == -1;
     m_query.pixel = { unsigned(x), unsigned(y), unsigned(std::max(channel, 0)), unsigned(byte) };
@@ -606,7 +628,7 @@ void Controller::hover(int x, int y)
         emit hoverChanged();
         return;
     }
-    if (m_resolving)
+    if (m_resolving || m_busy)
         return;
     auto q = m_query;
     q.request = m_hoverId = ++m_serial;
@@ -649,6 +671,7 @@ void Controller::navigate(Locate by, Offset at)
     m_pngScope.clear();
     emit pinned();
     m_pinned = true;
+    m_preservePan = false;
     m_selectionPending = true;
     m_query.groupWidth = m_query.groupHeight = 1;
     m_query.scanFrom = UINT64_MAX;
@@ -659,6 +682,8 @@ void Controller::navigate(Locate by, Offset at)
 void Controller::unpin()
 {
     m_pngScope.clear();
+    m_preservePan = false;
+    m_displayedSample.reset();
     m_selectionPending = false;
     emit pinned();
     m_pinned = false;
@@ -683,37 +708,46 @@ void Controller::unpin()
 }
 void Controller::pngRun(int filter)
 {
-    if (browser() || !m_snapshot || !m_snapshot->png || m_busy || filter < -1 || filter > 4
-        || m_filter == filter)
+    if (browser() || !m_snapshot || !m_snapshot->png || filter < -1 || filter > 4
+        || m_pendingFilter == filter || (!m_pendingFilter && filter < 0 && m_filter < 0))
         return;
-    auto query = m_query;
-    auto stats = m_originalStats;
-    // Marker coordinates and instruction offsets belong to the previous
-    // stream. Resolve the original sample, including the selected byte,
-    // from scratch in the new run.
-    bool pinnedBefore = m_pinned && query.locate == Locate::Pixel;
-    if (m_breadcrumb) {
-        query.combined = m_breadcrumb->combined;
-        query.pixel = m_breadcrumb->pixel;
-        query.groupWidth = m_breadcrumb->groupWidth;
-        query.groupHeight = m_breadcrumb->groupHeight;
-        pinnedBefore = true;
-    }
-    clear();
-    m_query = query;
-    m_query.scanFrom = UINT64_MAX;
-    m_query.locate = Locate::Pixel;
-    m_query.run = m_generation;
-    m_pinned = pinnedBefore;
-    m_selectionPending = pinnedBefore;
-    m_originalStats = stats;
-    m_filter = filter;
-    Job job{ m_generation, { }, Format::Png, m_limits };
-    job.pngFilter = filter;
+
+    // Retain the inspector and its viewport. Only sample coordinates are
+    // portable between runs. Markers and empty blocks fall back to the pin.
+    ++m_generation;
+    m_pendingFilter = filter;
+    m_pngFailure.clear();
     m_busy = true;
     m_message = filter < 0 ? "Restoring original PNG…" : "Encoding and verifying PNG…";
-    m_worker.open(std::move(job));
     emit changed();
+    auto origin = m_breadcrumb;
+    bool pinnedBefore = m_pinned && m_query.locate == Locate::Pixel;
+    if (!pinnedBefore) {
+        // A pending stream lookup has no sample coordinates of its own.
+        // Keep the displayed sample and its return link. Only a confirmed
+        // marker or empty block needs to consume the return link.
+        const auto &sample = m_displayedSample ? m_displayedSample : origin;
+        if (sample) {
+            m_query.combined = sample->combined;
+            m_query.pixel = sample->pixel;
+            m_query.groupWidth = sample->groupWidth;
+            m_query.groupHeight = sample->groupHeight;
+            pinnedBefore = true;
+            if (!m_displayedSample)
+                origin.reset();
+        }
+    }
+    resetPoint();
+    m_breadcrumb = origin;
+    m_query.scanFrom = UINT64_MAX;
+    m_query.locate = Locate::Pixel;
+    m_query.at = 0;
+    m_query.run = m_generation;
+    m_pinned = m_selectionPending = m_preservePan = pinnedBefore;
+    emit cursorChanged();
+    Job job{ m_generation, { }, Format::Png, m_limits };
+    job.pngFilter = filter;
+    m_worker.open(std::move(job));
 }
 void Controller::acceptPng(PngReply reply)
 {
@@ -769,7 +803,9 @@ void Controller::acceptPng(PngReply reply)
     }
     m_resolving = false;
     bool reveal = std::exchange(m_selectionPending, false);
+    bool preservePan = std::exchange(m_preservePan, false);
     reply.replayed = m_replayed;
+    m_displayedSample.reset();
     m_reply = std::move(reply);
     auto &r = m_reply;
     if (!r.error.empty()) {
@@ -794,8 +830,10 @@ void Controller::acceptPng(PngReply reply)
     m_query.pixel = r.pixel;
     m_query.locate = r.blockOnly() ? Locate::Block : r.isMarker ? Locate::Filtered : Locate::Pixel;
     m_query.at = r.blockOnly() ? r.token.block : r.filtered;
+    if (m_pinned && m_query.locate == Locate::Pixel)
+        m_displayedSample = m_query;
     m_point = pointDetails(*m_snapshot->png, m_snapshot->width, m_snapshot->height, r,
-                           m_query.combined);
+                           m_query.combined, m_filter >= 0);
     if (!m_query.step)
         m_point["error"] = "Viewport exceeds 4 million samples · zoom in or reduce window size";
     m_point["pinned"] = m_pinned;
@@ -833,7 +871,7 @@ void Controller::acceptPng(PngReply reply)
     emit cursorChanged();
     emit pointChanged();
     emit resolvingChanged();
-    if (reveal && m_pinned && !r.blockOnly())
+    if (reveal && m_pinned && !r.blockOnly() && !preservePan)
         emit revealPixel(int(r.pixel.x), int(r.pixel.y));
 }
 void Controller::rowWindow(int from)
@@ -848,7 +886,7 @@ void Controller::rowWindow(int from)
 }
 QVariantMap Controller::pngLink(QString offset, int group)
 {
-    if (!m_snapshot || !m_snapshot->png || m_selectionPending)
+    if (!m_snapshot || !m_snapshot->png || m_busy || m_selectionPending)
         return { };
     // Resolve links against the accepted worker reply. Structural fields
     // have a wire mask, but no output instruction or pixel.

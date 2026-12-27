@@ -125,6 +125,8 @@ void Controller::clear()
     ++m_generation;
     m_query = { };
     m_filter = -1;
+    m_pendingFilter.reset();
+    m_pngFailure.clear();
     m_originalStats.clear();
     resetPoint();
     m_requestedUnit = 0;
@@ -216,6 +218,18 @@ void Controller::poll()
             && (snapshot->status == Status::Io || snapshot->status == Status::Limit))
             m_path = QUrl();
 #endif
+        if (m_pendingFilter) {
+            if (*m_pendingFilter >= 0 && !snapshot->png) {
+                // A failed candidate has no usable stream. Rebind the worker
+                // to the retained original and keep the diagnostic visible.
+                auto reason = QString::fromStdString(snapshot->diagnostic);
+                pngRun(-1);
+                m_pngFailure = "Encoding failed · " + reason;
+                continue;
+            }
+            m_filter = *m_pendingFilter;
+            m_pendingFilter.reset();
+        }
         m_input.reset(m_generation, snapshot->size);
         m_output.reset(m_generation, snapshot->preview.size(), snapshot);
         m_tree.reset(snapshot);
@@ -446,7 +460,7 @@ QString Controller::pixel(double x, double y) const
 }
 QString Controller::summary() const
 {
-    if (!m_snapshot)
+    if (!m_snapshot || m_pendingFilter)
         return m_message;
     const auto &a = *m_snapshot;
     if (a.status == Status::Io && !a.size) {
@@ -480,7 +494,7 @@ QString Controller::summary() const
     if (a.members && a.format <= Format::Gzip)
         text += QString("   ·   %1 verified members").arg(a.members);
     if (m_filter >= 0)
-        text.prepend("Generated PNG · ");
+        text.prepend("Generated ");
     if (m_experiment)
         text.prepend("New encoding · ");
     if (a.blocks)

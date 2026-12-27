@@ -112,62 +112,65 @@ Windows and macOS have unverified build presets.
 
 ## Trace a static PNG
 
-The six buttons above the image follow encoding order. The reconstructed
-image stays on the left, or above the active view on narrow windows.
-Only **Filter** shows the residual image. Open **Technical details** below
-the panes for offsets, conversion, instruction ranges and run comparison.
+A PNG opens in **Decompression** at step 1. The visualization is on
+the left and the reconstructed image on the right. **Compression** on
+desktop places the source image on the left and the visualization on
+the right. Narrow windows stack the panes in the same order. The
+numbered buttons, **This pixel** timeline and playback all advance
+from 1 to 6. A check mark identifies completed steps and a triangle
+marks the current operation.
 
 Open [worked.png](test/corpus/worked.png) and click the bottom-right
-pixel. **Pixel** centers the 5 × 5 neighborhood on (1, 1). Each populated
-cell shows its color and all stored values. Choose **R**, **G** or **B**
-to isolate a component across the grid, with **Grayscale** available
-for comparing intensities. **A** shows alpha as opaque grayscale.
-Indexed images offer the palette color and the stored index. Click a
-neighbor or use the arrow keys to move with the current channel. Click
-the original image again to select the whole pixel.
+pixel (1, 1). Choose **This pixel** and use **Step** to follow its red
+byte, or click any numbered operation to jump there.
 
-**Filter** combines RGB residuals and leaves alpha out of the color.
-In signed mode each displayed component is 128 plus its signed residual,
-so a zero residual is mid-gray. **Unsigned** shows the raw bytes.
-The table gives the predictor, residual and reconstructed byte for
-each channel. Select **R** to expand the arithmetic. The left, above
-and upper-left red values are 110, 90 and 88. Paeth estimates 112 and
-chooses 110. Adding the residual 10 gives red 120. Click a predictor
-input to follow it and use the pixel breadcrumb to return.
+1. **IDAT** extracts the logical stream from the original chunks. The
+   red byte uses logical bits [107, 115), split across physical spans
+   [1683, 1688) and [1784, 1787). The ribbon follows transmission order,
+   with bit 0 at the least significant end of each byte. Select a bit to
+   see both coordinates. Click a **File** link to reveal that physical
+   fragment in **File view**. Amber marks its first bit.
+2. **Huffman decoding** highlights the fixed code `00111010` in
+   turquoise. Click **Root** and step through the eight bits. Each zero
+   takes the left branch, each one the right. The leaf is literal 10.
+3. **LZ77 expansion** shows how instruction 12 supplies the literal at
+   inflated offset 11. A match would copy bytes from history.
+4. **Scanline bytes** separates the inflated stream into pass rows.
+   Byte 7 is the filter marker. The selected pixel occupies bytes
+   11–13. A green fill marks selected bytes. Choose a channel header
+   to highlight it throughout the grid, then click a byte for its
+   instruction. Click **All** for combined selection or a filter marker
+   to select its row. Page through 96-byte windows without moving the
+   pin, or press **@11** to return to the red byte.
+5. **Unfiltering** combines RGB residuals and leaves alpha out of the
+   color. In signed mode each displayed component is 128 plus its signed
+   residual, so zero is mid-gray. **Unsigned** shows the raw bytes.
+   Select **R** to expand the arithmetic. The left, above and upper-left
+   values are 110, 90 and 88. Paeth estimates 112 and chooses 110.
+   Adding residual 10 modulo 256 gives red 120 at raster offset 9.
+   Click a predictor input to follow it and use the pixel breadcrumb
+   to return.
+6. **Pixel** interprets stored samples as display color. Click the
+   image to see all stored values in the 5 × 5 neighborhood. Choose
+   **R**, **G** or **B** to isolate a component, with **Grayscale**
+   available for comparing intensities. **A** shows alpha as opaque
+   grayscale. Indexed images offer the palette color and the stored
+   index. Click a neighbor or use the arrow keys to move with the
+   current channel.
 
-**Row bytes** shows the filter marker at inflated byte 7 and the residual
-at 11. The reconstructed raster offset is 9. The byte grid wraps by
-scanline and shows pass-local rows for Adam7. Page through 96-byte windows
-without moving the pin, or press **@11** to return to the selected byte.
-The whole pixel occupies bytes 11–13. A green fill marks the selected
-bytes. Choose a channel header to highlight it throughout the grid, then
-click a byte for its instruction. Click **All** for combined selection
-or a filter marker to select its row.
+The IDAT, Huffman and LZ77 views share a strip of the pixel’s filtered
+bytes in hexadecimal. The strip groups bytes by instruction number and
+gives the operation, symbols or logical bit range for the current view.
+The first channel supplies the detailed trace for the whole pixel.
+Click another byte to change the trace while keeping the pixel. The
+highlighted byte follows you between views. **Technical details** shows
+offsets, conversion, instruction ranges and measured sizes.
 
-**LZ77**, **Huffman / block** and **IDAT** share a strip of the pixel’s
-filtered bytes in hexadecimal. The strip groups bytes by instruction
-number and gives the operation, symbols or logical bit range for the
-current view. With the whole pixel selected, the first channel supplies
-the detailed trace. Click another byte to change the trace while keeping
-the same pixel. The highlighted byte follows you between views. Choose
-**R 0A** for the example below.
-
-**LZ77** identifies instruction 12, a literal with value 10.
-**Huffman / block** highlights its fixed code `00111010` in turquoise.
-Click **Root** and step through the eight bits in decoding order. Each
-zero takes the left branch, each one the right. **IDAT** shows the same
-bits split across two chunks.
-
-**IDAT** locates logical bits [107, 115) in two physical spans, [1683, 1688)
-and [1784, 1787). The ribbon follows transmission order, with bit 0 at the
-least significant end of each byte. Select a bit to see both coordinates.
-Click a **File** link to reveal that physical fragment in **File view**.
-Amber marks its first bit. Structural fields such as end-of-block codes
-have their own highlights and no pixel. Panning the raster or opening
-details preserves the selected ribbon bit and tree path.
-Clicking a mapped input bit returns to the affected samples. A checksum
-or header describes its enclosing scope. Both block strips let you
-select a completed block.
+Structural fields such as end-of-block codes have their own highlights
+and no pixel. Panning or opening details preserves the selected ribbon
+bit and tree path. Clicking a mapped input bit returns to the affected
+samples. A checksum or header describes its enclosing scope. Both
+block strips let you select a completed block.
 
 Try [overlap.png](test/corpus/overlap.png) to follow a match one byte at a
 time. The history shows up to 32 KiB of earlier filtered bytes. An arrow
@@ -183,9 +186,8 @@ payload byte. The original file cannot reveal discarded encoder choices.
   Escape clears a hover or dependency before releasing the selection.
 - Wheel to zoom, Shift-drag or right-drag to pan, and click the thumbnail
   to move the viewport. The raster and residual share a transform.
-  Following a dependency or
-  stepping to a sample outside the viewport brings that destination into
-  view. Panning alone leaves the selection where it was.
+  Following a dependency or stepping outside the viewport brings the
+  destination into view. Panning alone leaves the selection where it was.
 - A solid outline marks the selection. Dashed outlines show predictor
   inputs. In a single channel, blue and amber show negative and positive
   signed residuals. **Unsigned** displays values from 0 to 255 as
@@ -199,25 +201,27 @@ payload byte. The original file cannot reveal discarded encoder choices.
   Pink marks the source and green marks the output cursor. Click the
   overview or a history byte to navigate. **Follow source** takes one
   dependency step. **Animate copy** starts at the first output byte
-  and advances in production order, including overlapping reads.
+  and advances in production order, including overlapping reads. In
+  Compression, **Animate match** compares the repeated input bytes with
+  the earlier sequence and shows the recorded length and distance.
 - Use [packed.png](test/corpus/packed.png) to inspect a packed byte before
   extracting a sample, [grayalpha.png](test/corpus/grayalpha.png) to
-  switch between **High** and **Low** in Filter and
+  switch between **High** and **Low** while filtering or unfiltering, and
   [passes.png](test/corpus/passes.png) for Adam7. Predictors use the
-  previous row of the same pass. A filter
-  marker highlights only the horizontal positions in its pass row. Its
-  Pixel and Filter panels give the scanline, filter type and inflated
-  marker offset. For packed samples the filter and producer refer to
-  the entire packed byte. Selecting it in the strip keeps the chosen
-  sample. Reverse navigation from elsewhere starts at the first sample.
+  previous row of the same pass. A filter marker highlights only the
+  horizontal positions in its pass row. The pixel and filter views give
+  the scanline, filter type and marker offset. For packed samples the
+  filter and producer refer to the entire packed byte. Selecting it in
+  the strip keeps the chosen sample. Reverse navigation from elsewhere
+  starts at the first sample.
   The **↩ Pixel** button returns to the pinned coordinate and channel
   after following dependencies, including a jump through **File view**.
 - **Play**, **Back**, **Step** and the timeline use one cursor. **This pixel**
   plays from IDAT to Pixel for the original, and from Pixel to IDAT
-  for experiments. Pixel and row steps follow scan order while token
+  for the verified candidate. Pixel and row steps follow scan order while token
   and block steps follow the stream. All four keep the chosen view.
   Use the speed selector for both playback and copy animation. An empty block
-  retains its boundaries and construction in **Huffman / block**, with
+  retains its boundaries and construction in the Huffman view, with
   no pixel highlight. Animation is explanatory. The byte counts and filter
   and block distributions are final totals after validation.
 
@@ -258,18 +262,29 @@ scale on desktop, plus 1400 × 920 in Chromium and Firefox.
 
 ### Compare filters on desktop
 
-Choose a fixed filter and click **Experiment**. The worker calls the
-public dacoexec PNG encoder with a 32 KiB IDAT target, decodes the result,
-then checks the layout, samples, palette, transparency and interlace.
-A failed candidate is discarded. Switching runs returns to the pinned
-coordinate, channel and byte even when viewing a dependency such as a
-filter marker. The new run has its own token and bit positions
-and plays from samples toward bits. **Inspect file** restores the
-original. No file is written. Ancillary metadata other than transparency
-is omitted. Compare both whole PNG size and IDAT body size. Timing
-covers the encoder call only.
+Click **Compression** to generate a verified in-memory candidate.
+The initial filter is Paeth. Choose **None**, **Sub**, **Up**, **Average**
+or **Paeth** and click **Encode** to run again. A pending choice leaves
+the active trace unchanged until you click **Encode**.
+The worker calls the public dacoexec PNG encoder with a 32 KiB IDAT target, decodes the
+result, then checks the layout, samples, palette, transparency and
+interlace. A failed candidate is discarded and the original restored.
+No file is written. Ancillary metadata other than transparency is
+omitted. Compare both whole PNG size and IDAT body size. Timing covers
+the encoder call only.
 
-**Adaptive estimate** opens Filter and scores all five predictors on the active scanline.
+Switching modes pauses playback and keeps the current operation, pixel,
+channel or byte, viewport and tree split. A marker or empty block uses
+the return pixel when available. Step 5 **Unfiltering** becomes step 2
+**Filtering**. With the example red byte and Paeth, (120 − 110) modulo
+256 gives residual 10. **Scanline bytes** assembles markers and residuals
+in scan order. **LZ77 matching** shows the recorded match or literal.
+In **Huffman encoding**, click **Symbol** and step through its assigned
+code in transmission order. **IDAT** locates the encoded bits in the
+candidate chunks. **Decompression** restores the original file and
+recomputes the trace against its own instructions and bit positions.
+
+**Adaptive estimate** scores all five predictors on the active scanline.
 Use row steps to compare rows. The score sums absolute signed residuals,
 breaking ties in PNG filter-number order. A smaller score does not
 guarantee smaller compressed output. The public writer supports one

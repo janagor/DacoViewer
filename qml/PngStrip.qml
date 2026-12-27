@@ -6,6 +6,8 @@ import DacoViewer
 
 ListView {
     id: strip
+    // Scrubbing can unload the stage before off-screen delegates finish loading.
+    cacheBuffer: 0
     required property Session controller
     property bool tokens: false
     readonly property var p: controller.point

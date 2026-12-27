@@ -17,7 +17,7 @@ RowLayout {
         clip: true
         PngLabel {
             width: parent.width
-            text: [view.controller.png.comparison, view.controller.png.distribution, view.p.geometry, view.p.rgba ? "Display · scale stored channels to RGBA8 without color management · #" + view.p.rgba : "", view.p.colors, view.p.rowDescription, view.p.intervals ? "Inflated " + view.p.intervals : "", view.p.operation, view.p.copy, view.p.path, view.p.distance ? "Length extra " + (view.p.lengthExtra || "none") + " · Distance extra " + (view.p.distanceExtra || "none") : "", view.p.logical, view.p.parts?.map(part => part.text).join("\n")].filter(line => !!line).join("\n")
+            text: [view.controller.png.failure, view.controller.png.comparison, view.controller.png.distribution, view.controller.png.stats, view.controller.png.filter >= 0 ? "Encoder input · " + (view.p.stored || "no sample") + "\nRecorded candidate instructions · encoder search unavailable" : "Original PNG · decode the recorded instructions", view.p.geometry, view.p.formula, view.p.rgba ? "Display · scale stored channels to RGBA8 without color management · #" + view.p.rgba : "", view.p.colors, view.p.rowDescription, view.p.intervals ? "Scanline bytes " + view.p.intervals : "", view.p.operation, view.p.copy, view.p.path, view.p.distance ? "Length extra " + (view.p.lengthExtra || "none") + " · Distance extra " + (view.p.distanceExtra || "none") : "", view.p.logical, view.p.parts?.map(part => part.text).join("\n")].filter(line => !!line).join("\n")
         }
     }
     ColumnLayout {

@@ -151,9 +151,11 @@ private:
     PngReply m_reply;
     Offset m_serial = 0, m_hoverId = 0;
     int m_filter = -1;
-    QString m_originalStats, m_pngScope;
+    std::optional<int> m_pendingFilter;
+    bool m_preservePan = false;
+    QString m_originalStats, m_pngScope, m_pngFailure;
     QVariantMap m_point;
-    std::optional<Selection> m_breadcrumb;
+    std::optional<Selection> m_breadcrumb, m_displayedSample;
     QByteArray m_viewport;
     unsigned m_tileX = 0, m_tileY = 0;
     bool m_replayed = false;

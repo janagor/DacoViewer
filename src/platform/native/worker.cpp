@@ -176,7 +176,6 @@ void Worker::run(std::stop_token shutdown)
                         continue;
                     }
                     source = std::make_unique<Memory>(original->wire);
-                    original.reset();
                 } else {
                     sourceId = job->generation;
                     original.reset();
@@ -233,7 +232,9 @@ void Worker::run(std::stop_token shutdown)
             if (job) {
                 auto analysis = analyze(*source, job->format, job->limits, stop, generation);
                 active = std::move(analysis.pngData);
-                original = active;
+                // A failed or interrupted restore leaves the previous original usable.
+                if (active)
+                    original = active;
                 transfer(std::move(analysis), stop);
             }
         } catch (const std::exception &error) {

@@ -81,7 +81,7 @@ Item {
                                 height: 28
                                 enabled: view.controller.sampleCursor.editable
                                 ToolTip.visible: hovered
-                                ToolTip.text: "Inflated @ " + modelData.at + " · block " + modelData.block + " · IDAT " + modelData.bits + "\n" + (modelData.match ? modelData.match + "\n" : "") + modelData.symbol
+                                ToolTip.text: "Scanline stream @ " + modelData.at + " · block " + modelData.block + " · IDAT " + modelData.bits + "\n" + (modelData.match ? modelData.match + "\n" : "") + modelData.symbol
                                 function reveal() {
                                     if (!highlighted)
                                         return;

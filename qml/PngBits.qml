@@ -8,6 +8,8 @@ Flickable {
     id: view
     objectName: "pngBits"
     required property Session controller
+    readonly property bool encoding: controller.png.filter >= 0
+    required property real phase
     signal openFile(string offset, int groupIndex)
     signal browsing
     readonly property var p: controller.point
@@ -37,10 +39,11 @@ Flickable {
         y: 8
         spacing: 7
         PngLabel {
-            text: "PNG chunks   ·   file byte offset and total size"
+            text: view.encoding ? "Place stream in candidate chunks · file offset and size" : "Extract stream from original chunks · file offset and size"
         }
         ListView {
             id: chunks
+            cacheBuffer: 0
             objectName: "pngChunks"
             Layout.fillWidth: true
             Layout.preferredHeight: 54
@@ -58,13 +61,13 @@ Flickable {
                 required property var modelData
                 height: 46
                 text: modelData.name + "   @" + modelData.file + "\n" + modelData.size + " B"
-                highlighted: modelData.selected
+                highlighted: modelData.selected && (!view.encoding || view.phase > 0.65)
                 enabled: !view.controller.selectionPending
                 onClicked: view.openFile(modelData.file, -1)
             }
         }
         PngLabel {
-            text: "DEFLATE blocks   ·   logical IDAT bits"
+            text: view.encoding ? "DEFLATE blocks → logical IDAT bits" : "Logical IDAT bits → DEFLATE blocks"
         }
         PngStrip {
             controller: view.controller
@@ -75,6 +78,7 @@ Flickable {
         }
         ListView {
             id: ribbon
+            cacheBuffer: 0
             objectName: "pngRibbon"
             Layout.fillWidth: true
             Layout.preferredHeight: 110
@@ -94,6 +98,8 @@ Flickable {
                 required property int index
                 spacing: 4
                 width: Math.max(title.implicitWidth, link.implicitWidth, digits.width)
+                // Animate the instruction continuously across field and chunk boundaries.
+                readonly property real revealed: view.phase * modelData.bitCount - modelData.firstBit
                 readonly property color ink: !modelData.selected ? modelData.name === "Padding" ? "#b3c5d8" : "#dcb4ff" : modelData.name.endsWith("extra") ? "#ffbc66" : "#76e5c4"
                 PngLabel {
                     id: title
@@ -110,6 +116,7 @@ Flickable {
                             required property int index
                             readonly property string location: group.modelData.locations[index]
                             objectName: "pngBit" + group.index + "_" + index
+                            opacity: group.modelData.selected && bit.index >= group.revealed ? 0.2 : 1
                             width: 28
                             height: 36
                             color: view.position === location ? group.ink : group.modelData.selected ? "#20584f" : "#2b3950"
@@ -133,7 +140,7 @@ Flickable {
                 PngButton {
                     id: link
                     objectName: "pngFragment" + group.index
-                    text: "File " + group.modelData.file + "." + group.modelData.bit + " ↗"
+                    text: (view.encoding ? "Candidate " : "File ") + group.modelData.file + "." + group.modelData.bit + " ↗"
                     enabled: !view.controller.selectionPending
                     onClicked: view.openFile(group.modelData.file, group.index)
                 }

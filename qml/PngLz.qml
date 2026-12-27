@@ -8,6 +8,8 @@ Flickable {
     id: view
     objectName: "pngLz"
     required property Session controller
+    readonly property bool encoding: controller.png.filter >= 0
+    required property real phase
     required property int interval
     required property bool playing
     signal browsing
@@ -67,7 +69,7 @@ Flickable {
             }
             PngLabel {
                 color: "#76ffe2"
-                text: "Output @ " + view.p.at
+                text: (view.encoding ? "Input @ " : "Output @ ") + view.p.at
             }
         }
         Rectangle {
@@ -112,7 +114,7 @@ Flickable {
         }
         PngLabel {
             Layout.fillWidth: true
-            text: view.match ? "Source @ " + (view.p.at - view.p.distance) + (view.p.copyMarker ? " · filter marker" : "") + "   →   byte " + (1 + view.p.at - view.p.begin) + " of " + view.p.length + "   ·   distance " + view.p.distance : view.p.copy || "No instruction"
+            text: view.match ? (view.encoding ? "Equal byte @ " : "Source @ ") + (view.p.at - view.p.distance) + (view.p.copyMarker ? " · filter marker" : "") + "   →   byte " + (1 + view.p.at - view.p.begin) + " of " + view.p.length + "   ·   distance " + view.p.distance : (view.encoding && view.p.token ? "Emit " : "") + (view.p.copy || "No instruction")
         }
         Row {
             Layout.alignment: Qt.AlignHCenter
@@ -122,6 +124,8 @@ Flickable {
                 delegate: Column {
                     id: pair
                     required property var modelData
+                    required property int index
+                    readonly property bool reached: index <= view.phase * view.p.pairs.length
                     readonly property bool current: modelData.at === view.p.at
                     width: Math.min(105, (body.width - 16) / 5)
                     spacing: 2
@@ -139,10 +143,12 @@ Flickable {
                         anchors.horizontalCenter: parent.horizontalCenter
                         font.pixelSize: 22
                         color: pair.current ? "#ff88bd" : "#527089"
-                        text: "↓"
+                        opacity: pair.reached ? 1 : 0
+                        text: view.encoding ? "=" : "↓"
                     }
                     PngButton {
                         objectName: pair.current ? "pngDestination" : ""
+                        opacity: pair.reached || view.encoding ? 1 : 0.2
                         width: parent.width
                         height: 46
                         text: pair.modelData.at + "\n" + pair.modelData.hex
@@ -160,7 +166,7 @@ Flickable {
             }
             PngButton {
                 objectName: "pngAnimate"
-                text: copy.running ? "Pause copy" : "Animate copy"
+                text: copy.running ? "Pause" : view.encoding ? "Animate match" : "Animate copy"
                 onClicked: {
                     if (copy.running)
                         copy.stop();
@@ -173,7 +179,7 @@ Flickable {
             }
             PngLabel {
                 Layout.fillWidth: true
-                text: view.p.distance < view.p.length ? "Overlap · reuse written bytes" : ""
+                text: view.encoding ? "Match → length " + view.p.length + " · distance " + view.p.distance : view.p.distance < view.p.length ? "Overlap · reuse written bytes" : ""
             }
         }
         PngStrip {
@@ -183,6 +189,7 @@ Flickable {
         }
         ListView {
             id: earlier
+            cacheBuffer: 0
             objectName: "pngHistory"
             readonly property int sourceIndex: view.match ? count - view.p.distance : count - 1
             Layout.fillWidth: true

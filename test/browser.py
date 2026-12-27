@@ -103,6 +103,11 @@ window.Worker = class extends Worker {
     postMessage(data, ...args) {
         if (this === window.viewerWorker && data.type === "open" && window.report)
             report.expected = data.id;
+        // Hover replies contain the same coordinate but omit the trace.
+        // Query v3 carries Locate just after the four pixel fields.
+        if (this === window.viewerWorker && data.type === "png" && data.pngVersion === 3
+            && data.bytes[40] !== 8)
+            report.pngRequest = data.request;
         super.postMessage(data, ...args);
     }
     constructor(...args) {
@@ -117,7 +122,8 @@ window.Worker = class extends Worker {
             if (data.type === "cancelled") report.delay = performance.now() - report.cancel;
             if (data.type !== "batch") return;
             if (this === window.viewerWorker && data.id !== report.expected) return;
-            if (data.kind === 7 && data.pngVersion === 3 && data.bytes.length > 800 && data.bytes.length < 8192) {
+            if (data.kind === 7 && data.pngVersion === 3 && data.request === report.pngRequest
+                && data.bytes.length > 800 && data.bytes.length < 8192) {
                 report.png = Array.from(data.bytes);
             }
             if (this === window.probe && data.kind === 5 && data.id === "solid") {
@@ -222,13 +228,13 @@ def await_preview(page, name):
     # Check the rendered thumbnail itself, independent of the worker snapshot.
     for _ in range(10):
         png = b64encode(page.screenshot()).decode()
-        colors = page.evaluate("""async png => {
+        colors = page.evaluate("""async ([png, x]) => {
             const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));
             const bitmap = await createImageBitmap(new Blob([bytes], {type:"image/png"}));
             const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
             ctx.drawImage(bitmap, 0, 0);
             bitmap.close();
-            const p = ctx.getImageData(25, 150, 370, 280).data;
+            const p = ctx.getImageData(x, 150, 370, 280).data;
             let red = 0, green = 0, wave = 0;
             for (let i=0; i<p.length; i+=4) {
                 if (p[i]===255 && !p[i+1] && !p[i+2]) ++red;
@@ -236,7 +242,7 @@ def await_preview(page, name):
                 if (p[i]===105 && p[i+1]===215 && p[i+2]===189) ++wave;
             }
             return [red,green,wave];
-        }""", png)
+        }""", [png, 710 if name == "split.png" else 25])
         if (colors[2] > 170 if name == "sample.flac" else min(colors[:2]) > 5000):
             return
         page.wait_for_timeout(100)
@@ -245,11 +251,11 @@ def await_preview(page, name):
 
 def png_selection(page, corpus):
     # Compare actual worker semantics to the independent snapshot.cpp answer,
-    # then check the rendered selection and scrub all the way back to file bits.
+    # then check the rendered selection and scrub from file bits to the reconstructed pixel.
     pick(page, "worked.png", (corpus / "worked.png").read_bytes())
     page.wait_for_function("report.done && report.png")
     page.wait_for_timeout(350)
-    page.mouse.click(460, 500, delay=50)
+    page.mouse.click(1160, 500, delay=50)
     page.wait_for_function("report.png?.[24] === 1 && report.png?.[28] === 1")
     packet = bytes(page.evaluate("report.png"))
     assert struct.unpack_from("<5I", packet, 24) == (1, 1, 0, 0, 120)
@@ -273,8 +279,8 @@ def png_selection(page, corpus):
                 const x=(i/4)%bitmap.width, y=Math.floor((i/4)/bitmap.width);
                 if (y<165 || y>725) continue;
                 const rgb=(p[i]<<16) + (p[i+1]<<8) + p[i+2];
-                if (x<700 && rgb===0x76ffe2) ++outline;
-                if (x>705) {
+                if (x>705 && rgb===0x76ffe2) ++outline;
+                if (x<700) {
                     const k=colors.indexOf(rgb);
                     if (k>=0) ++counts[k];
                     if (rgb === 0x000c00) ++extracted;
@@ -308,11 +314,11 @@ def png_selection(page, corpus):
                     }
                     return hits;
                 }
-                return [count(60, 380, 300, 90, 0x76e5c4),
-                        count(60, 490, 210, 50, 0x20584f),
+                return [count(60, 305, 300, 130, 0x76e5c4),
+                        count(60, 410, 210, 95, 0x20584f),
                         count(12, ctx.canvas.height-50, 150, 45, 0x23354c)];
             }
-            const p = ctx.getImageData(750, 330, 635, 337).data;
+            const p = ctx.getImageData(55, 330, 635, 337).data;
             let mint=0, amber=0;
             for (let i=0; i<p.length; i+=4) {
                 if (p[i]===118 && p[i+1]===229 && p[i+2]===196) ++mint;
@@ -322,43 +328,44 @@ def png_selection(page, corpus):
         }""", png)
 
     # Check rendered channel bars, heatmap, selected byte, history, code
-    # path and structural bits. The left raster must stay mounted throughout.
-    for stage, minimum in enumerate((300, 10000, 1000, 1000, 800, 20)):
-        if stage:
-            page.mouse.click(125 + stage * 230, 148, delay=40)
+    # path and structural bits. The right raster must stay mounted throughout.
+    for step, minimum in enumerate((20, 800, 1000, 1000, 10000, 300)):
+        stage = 5 - step
+        if step:
+            page.mouse.click(125 + step * 230, 148, delay=40)
         outline, counts = rendered()
         assert outline > 500 and counts[stage] > minimum, (stage, outline, counts)
         assert bool(counts[1]) == (stage == 1), (stage, counts)
         if stage == 0:
-            page.mouse.click(1052, 180, delay=40)  # Extract G
+            page.mouse.click(331, 180, delay=40)  # Extract G
             assert rendered()[1][7] > 3000
-            page.mouse.click(460, 500, delay=40)  # Reset to the whole pixel
+            page.mouse.click(1160, 500, delay=40)  # Reset to the whole pixel
             assert rendered()[1][7] == 0
         if stage == 1:
-            page.mouse.click(772, 716, delay=40)  # Individual R heatmap
+            page.mouse.click(78, 716, delay=40)  # Individual R heatmap
             assert rendered()[1][6] > 10000
-            page.mouse.click(727, 716, delay=40)
+            page.mouse.click(34, 716, delay=40)
             assert rendered()[1][1] > 10000
         if stage == 4:
             initial, amber = tree_colors()
             assert initial > 500 and not amber, (initial, amber)
-            page.mouse.click(724, 722)  # Root
+            page.mouse.click(32, 722)  # Root
             root, _ = tree_colors()
             assert root < initial, (root, initial)
-            page.mouse.click(946, 722)  # Last bit
+            page.mouse.click(254, 722)  # Last bit
             assert tree_colors()[0] == initial
-            page.mouse.click(1146, 350)  # Inspect prefix 1
+            page.mouse.click(453, 350)  # Inspect prefix 1
             assert tree_colors()[1] > 80
             page.mouse.wheel(0, -180)
             page.wait_for_timeout(200)
             page.keyboard.press("r")
             assert tree_colors() == [initial, 0]
             # Selecting a sibling byte must update the traced instruction.
-            page.mouse.click(950, 195, delay=40)
+            page.mouse.click(255, 195, delay=40)
             page.wait_for_function("report.png?.[32] === 1 && report.png?.[96] === 12")
-            page.mouse.click(850, 195, delay=40)
+            page.mouse.click(155, 195, delay=40)
             page.wait_for_function("report.png?.[32] === 0 && report.png?.[96] === 11")
-            page.mouse.click(1350, 234)  # Full view and back
+            page.mouse.click(650, 234)  # Full view and back
             assert rendered()[0] == 0
             page.mouse.click(1350, 234)
             assert rendered()[0] > 500
@@ -373,7 +380,12 @@ def png_selection(page, corpus):
             page.mouse.click(82, 558, delay=50)
             page.set_viewport_size({"width": 1400, "height": 920})
             page.wait_for_timeout(350)
-            page.mouse.click(1290, 691)  # Leave during local playback
+            page.mouse.click(1160, 500, delay=50)  # Return to combined channels
+            page.wait_for_timeout(250)
+            page.mouse.click(595, 691)  # Leave during local playback
+    page.mouse.click(125, 148, delay=40)
+    outline, counts = rendered()
+    assert outline > 500 and counts[5] > 20, (outline, counts)
     page.mouse.move(321, 868)
     page.mouse.down()
     page.mouse.move(1240, 868, steps=7)

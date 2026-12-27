@@ -194,6 +194,7 @@ ApplicationWindow {
             Button {
                 visible: !!session.png.width
                 objectName: "pngFileView"
+                enabled: !session.busy
                 text: root.showBytes ? "Pixels" : "File view"
                 onClicked: root.showBytes = !root.showBytes
             }

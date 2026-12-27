@@ -1,5 +1,6 @@
 #include <dacoviewer/png.h>
 #include "vectors.h"
+#include "worker.h"
 #include "sparse.h"
 #include <catch2/catch_test_macros.hpp>
 #include <algorithm>
@@ -1405,6 +1406,57 @@ TEST_CASE("PNG pass geometry, transparency and verified fixed filter candidates 
         CHECK(copy == bytes);
     }
 }
+TEST_CASE("PNG worker retains original across failed and interrupted run changes")
+{
+    Worker worker;
+    auto run = [&](Offset generation, int filter, Offset limit = 1 << 20) -> Snapshot {
+        Job job{ generation, { }, Format::Png };
+        if (filter == -2)
+            job.candidate = vectorBytes("worked.png");
+        job.pngFilter = filter;
+        job.limits.input = limit;
+        worker.open(std::move(job));
+        for (int i = 0; i < 1000; ++i) {
+            if (auto reply = worker.poll()) {
+                if (auto *snapshot = std::get_if<Snapshot>(&*reply)) {
+                    CHECK((*snapshot)->generation == generation);
+                    return *snapshot;
+                }
+                CHECK(std::get<PageReply>(*reply).generation == generation);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return { };
+    };
+    auto original = run(1, -2);
+    REQUIRE(original);
+    REQUIRE(original->png);
+    auto failed = run(2, 4, 1);
+    REQUIRE(failed);
+    CHECK_FALSE(failed->png);
+    // Even an interrupted or failed restoration must leave the worker
+    // capable of encoding again from the immutable source raster.
+    auto limited = run(3, -1, 1);
+    REQUIRE(limited);
+    CHECK_FALSE(limited->png);
+    auto candidate = run(4, 1);
+    REQUIRE(candidate);
+    REQUIRE(candidate->png);
+    CHECK(candidate->png->filters[1] == original->png->rows);
+    CHECK(candidate->preview == original->preview);
+    for (unsigned i = 5; i < 25; ++i) {
+        Job change{ i, { }, Format::Png };
+        change.pngFilter = i % 2 ? -1 : 4;
+        worker.open(std::move(change));
+    }
+    auto restored = run(25, -1);
+    REQUIRE(restored);
+    REQUIRE(restored->png);
+    CHECK(restored->size == original->size);
+    CHECK(restored->png->chunks == original->png->chunks);
+    CHECK(restored->png->filters == original->png->filters);
+}
+
 TEST_CASE("PNG overlap, replay, dynamic tables and damaged bytes")
 {
     Memory file(vectorBytes("overlap.png"));
