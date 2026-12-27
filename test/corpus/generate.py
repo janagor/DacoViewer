@@ -122,6 +122,9 @@ def generate():
     # adds (+2,+3,+5), RUN repeats that pixel three times, INDEX recalls 12.
     Path('mixed.qoi').write_bytes(b'qoif' + struct.pack('>IIBB', 7, 1, 4, 0)
         + bytes.fromhex('ff0a141e28 76 a37a c2 0c') + bytes(7) + b'\1')
+    Path('trace.png').write_bytes(b'\x89PNG\r\n\x1a\n' +
+        chunk(b'IHDR', struct.pack('>IIBBBBB', 2048, 1024, 8, 6, 0, 0, 0)) +
+        chunk(b'IDAT', zlib.compress(bytes(1024 * (1 + 4 * 2048)))) + chunk(b'IEND', b''))
     Path('large.png').write_bytes(b'\x89PNG\r\n\x1a\n' +
         chunk(b'IHDR', struct.pack('>IIBBBBB', 4096, 2160, 8, 2, 0, 0, 0)) +
         chunk(b'IDAT', zlib.compress(bytes(2160 * (1 + 3 * 4096)))) + chunk(b'IEND', b''))

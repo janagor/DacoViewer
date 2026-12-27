@@ -9,6 +9,10 @@ namespace {
 using namespace dacoexec;
 using std::to_string;
 constexpr size_t rasterCap = 16u << 20;
+Offset rasterLimit(const Limits &limits)
+{
+    return std::min<Offset>(limits.output, rasterCap);
+}
 void describe(Analysis &a, image::layout layout)
 {
     a.width = layout.width_;
@@ -77,7 +81,7 @@ void raster(Source &source, Inspection &s, Decoder &decoder)
 void qoiImage(Source &source, Inspection &s)
 {
     auto &a = s.a;
-    qoi::limits caps{ { }, s.limits.input, s.limits.output };
+    qoi::limits caps{ { }, s.limits.input, rasterLimit(s.limits) };
     auto header = qoi::inspect(s.bytes);
     if (!s.check(header))
         return;
@@ -133,7 +137,8 @@ void qoiImage(Source &source, Inspection &s)
 void pngImage(Source &source, Inspection &s)
 {
     auto &a = s.a;
-    png::limits caps{ { }, s.limits.input, s.limits.output, s.limits.metadata, 65536, rasterCap };
+    png::limits caps{ { },   s.limits.input, rasterLimit(s.limits), s.limits.metadata,
+                      65536, rasterCap };
     auto header = png::inspect(s.bytes);
     if (!s.check(header))
         return;
@@ -352,9 +357,9 @@ void tiffImage(Inspection &s)
     auto index = std::make_unique<tiff::index>();
     tiff::limits caps{ { },
                        std::max(a.size, s.limits.input),
-                       s.limits.output,
+                       rasterLimit(s.limits),
                        s.limits.metadata,
-                       s.limits.output,
+                       rasterLimit(s.limits),
                        rasterCap };
     // The index computes sizes without allocating a raster. Apply the
     // display budget only to the page the user asks us to decode.
@@ -423,10 +428,10 @@ void tiffImage(Inspection &s)
 void inspectImage(Source &source, Analysis &a, const Limits &limits, StopToken stop)
 {
     auto budget = limits;
-    if (a.format != Format::Gif) {
-        budget.output = std::min<Offset>(limits.output, rasterCap);
-        budget.preview = size_t(budget.output);
-    }
+    // The temporary full raster is bounded separately. Nested traces
+    // charge their filtered bytes to the remaining analysis work budget.
+    if (a.format != Format::Gif)
+        budget.preview = size_t(rasterLimit(limits));
     Inspection s{ a, budget, stop };
     if (!s.load(source))
         return;

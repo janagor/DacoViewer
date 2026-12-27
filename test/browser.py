@@ -133,6 +133,14 @@ window.openProbe = ([bytes, format, id, options]) => {
 """
 
 
+def wire_stats(header):
+    offset = 148
+    for _ in range(3):
+        size, = struct.unpack_from("<I", header, offset)
+        offset += 4 + size
+    return struct.unpack_from("<QQQQ", header, offset + 8)
+
+
 def packet_spans(parts):
     for kind, data in parts:
         if kind != 2:
@@ -483,11 +491,7 @@ def run(engine, url):
                 assert 0 < consumed < len(data) and 0 < logical_bits <= 8 * consumed, name
             selected, = struct.unpack_from("<I", header, 128)
             assert selected == unit, name
-            offset = 148
-            for _ in range(3):
-                size, = struct.unpack_from("<I", header, offset)
-                offset += 4 + size
-            framing, packets, unknown, wire_size = struct.unpack_from("<QQQQ", header, offset + 8)
+            framing, packets, unknown, wire_size = wire_stats(header)
             assert framing + packets + unknown == wire_size * 8 == len(data) * 8, name
             assert 0 < report["metrics"]["heap"] <= 128 << 20
     for name, fmt, unit, width, height in (("large.png", 11, 0, 4096, 2160),
@@ -502,6 +506,16 @@ def run(engine, url):
         header = bytes(report["parts"][0][1])
         assert struct.unpack_from("<IIIII", header, 128) == (unit, width, height, 0, 0)
         assert any(k == 2 for k, _ in report["parts"])
+    # The 8 MiB raster and its filtered child fit the browser's 32 MiB
+    # work allowance even though together they exceed the raster cap.
+    generation += 1
+    data = (corpus_root / "trace.png").read_bytes()
+    page.evaluate("openProbe", [list(data), 11, str(generation)])
+    page.wait_for_function("window.report?.done", timeout=20000)
+    header = bytes(page.evaluate("report.parts[0][1]"))
+    assert struct.unpack_from("<II", header, 8) == (11, 0)
+    assert struct.unpack_from("<QQ", header, 80) == (8 << 20, 8 << 20)
+    assert wire_stats(header)[1] > 0
     print("Expanded corpus passed", len(samples))
     # The second solid entry follows an 8 MiB prefix. Allow the worker
     # to enter folder decoding before cancelling and replacing the session.

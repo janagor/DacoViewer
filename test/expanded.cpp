@@ -1111,3 +1111,27 @@ TEST_CASE("ZIP child failures preserve the parent index and selected payload")
         CHECK(std::ranges::any_of(retried.nodes, [](auto &n) { return n.kind == Kind::Packet; }));
     }
 }
+TEST_CASE("PNG filtered bytes use the remaining work budget beyond the raster cap")
+{
+    Limits l;
+    l.output = 32 << 20;
+    l.preview = 256 << 10;
+    l.records = 4096;
+    l.metadata = 2 << 20;
+    auto image = inspectBytes(vectorBytes("trace.png"), Format::Png, l);
+    CAPTURE(image.description, image.diagnostic);
+    REQUIRE(image.status == Status::Complete);
+    CHECK(image.delivered == 8 << 20);
+    CHECK(image.verified == image.delivered);
+    CHECK(image.preview.size() == l.preview);
+    CHECK(image.description.find("budget") == std::string::npos);
+    CHECK(image.stats.packet > 0);
+    CHECK(std::ranges::any_of(image.nodes, [](auto &n) { return n.kind == Kind::Packet; }));
+    l.output = 16 << 20; // The filter byte on every row exceeds the remaining 8 MiB.
+    auto limited = inspectBytes(vectorBytes("trace.png"), Format::Png, l);
+    CHECK(limited.status == Status::Complete);
+    CHECK(limited.delivered == image.delivered);
+    CHECK(limited.preview == image.preview);
+    CHECK(limited.description.find("budget") != std::string::npos);
+    CHECK(limited.stats.packet == 0);
+}
