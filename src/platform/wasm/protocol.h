@@ -175,12 +175,19 @@ void pngReply(IO &io, PngReply &r)
     vector(r.scan, 96, [&](ScanByte &v) {
         io(v.at, v.row, v.value, v.channel, v.byte, v.marker, v.pass, v.line);
     });
+    vector(r.pixelBytes, 8, [&](PixelByte &v) {
+        io(v.at, v.prediction, v.residual, v.result);
+        token(v.producer);
+    });
     vector(r.tokens, 25, token);
     vector(r.blocks, 25, [&](Block &v) {
         io(v.number, v.bits.begin, v.bits.end, v.output.begin, v.output.end, v.type);
     });
-    for (auto &cell : r.neighborhood)
+    for (auto &cell : r.neighborhood) {
         io(cell.sample, cell.rgba);
+        for (auto &v : cell.channels)
+            io(v);
+    }
     for (auto &channel : r.channels)
         io(channel);
     for (auto *field : { &r.header, &r.eob, &r.paddingBits }) {

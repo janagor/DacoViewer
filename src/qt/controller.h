@@ -48,7 +48,8 @@ public:
     QString hoverText() const { return m_hoverText; }
     bool resolving() const { return m_resolving; }
     bool selectionPending() const { return m_selectionPending; }
-    Q_INVOKABLE void pin(int x, int y, int channel = 0, int byte = 0, int width = 1,
+    Q_INVOKABLE void refine(int channel, int byte);
+    Q_INVOKABLE void pin(int x, int y, int channel = -1, int byte = 0, int width = 1,
                          int height = 1);
     Q_INVOKABLE void hover(int x, int y);
     Q_INVOKABLE void viewport(int left, int top, int width, int height, int step);
@@ -135,16 +136,24 @@ private:
     void submit();
     void requestTile();
     void remember();
+    void selectPixel(int x, int y, int channel, int byte, int width, int height, bool refine);
     void navigate(Locate by, Offset at);
     void acceptPng(PngReply reply);
     void resetPoint();
-    PngQuery m_query;
+    // The worker needs a concrete byte for the detailed trace even when
+    // the UI has selected the whole pixel. The first channel represents it.
+    struct Selection : PngQuery
+    {
+        bool combined = true;
+        int channel() const { return combined ? -1 : int(pixel.channel); }
+    };
+    Selection m_query;
     PngReply m_reply;
     Offset m_serial = 0, m_hoverId = 0;
     int m_filter = -1;
     QString m_originalStats, m_pngScope;
     QVariantMap m_point;
-    std::optional<PngQuery> m_breadcrumb;
+    std::optional<Selection> m_breadcrumb;
     QByteArray m_viewport;
     unsigned m_tileX = 0, m_tileY = 0;
     bool m_replayed = false;

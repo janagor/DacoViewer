@@ -52,12 +52,19 @@ struct BitField
 struct Neighbor
 {
     unsigned sample = 0, rgba = 0;
+    std::array<unsigned, 4> channels{ };
 };
 struct Instruction
 {
     Offset number = 0, sequence = 0, block = 0;
     Range output{ }, bits{ }, code{ }, distanceCode{ };
     unsigned distance = 0, symbol = 0, distanceSymbol = 0;
+};
+struct PixelByte
+{
+    Offset at = 0;
+    unsigned prediction = 0, residual = 0, result = 0;
+    Instruction producer;
 };
 struct Block
 {
@@ -67,8 +74,8 @@ struct Block
 };
 struct PngTile
 {
-    // One sampled texel: RGBA, sample high and low, residual, pass, token coverage.
-    static constexpr unsigned stride = 9;
+    // RGBA8 followed by up to four residuals in stored channel order.
+    static constexpr unsigned residual = 4, pass = 8, coverage = 9, stride = 10;
     // The raster marks any produced byte, while the residual pane follows
     // just the displayed channel and byte.
     static constexpr unsigned pixelCovered = 1, residualCovered = 2;
@@ -97,6 +104,7 @@ struct PngReply
     // Physical IDAT byte extents for exact links even when tree records ran out.
     std::vector<Range> chunks;
     std::vector<ScanByte> scan;
+    std::vector<PixelByte> pixelBytes; // All stored bytes, independent of the scan page.
     std::vector<Instruction> tokens;
     std::vector<Block> blocks;
     PngTile tile;

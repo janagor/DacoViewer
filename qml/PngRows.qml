@@ -51,6 +51,12 @@ ColumnLayout {
             onClicked: view.page(view.start + 96)
         }
     }
+    PngChannels {
+        controller: view.controller
+        visible: !view.p.markerOnly
+        combinedLabel: "All"
+        Layout.leftMargin: 86
+    }
     ListView {
         id: list
         objectName: "pngScanlines"
@@ -88,9 +94,11 @@ ColumnLayout {
                         objectName: "pngByteAt" + modelData.at
                         width: (row.width - 86) / view.columns
                         height: row.height
-                        color: modelData.selected ? "#20584f" : "transparent"
-                        border.color: modelData.at === view.p.at ? "#76ffe2" : modelData.produced ? "#6999ad" : "transparent"
-                        border.width: modelData.at === view.p.at ? 2 : 1
+                        readonly property bool active: !view.p.combined && !view.p.markerOnly && !modelData.marker && modelData.channel === view.p.channel
+                        readonly property bool focusedByte: modelData.at === view.p.at && (!view.p.combined || modelData.marker)
+                        color: modelData.selected ? (active ? "#277765" : "#20584f") : active ? "#375074" : "transparent"
+                        border.color: focusedByte ? "#76ffe2" : modelData.produced && !view.p.combined ? "#6999ad" : "transparent"
+                        border.width: focusedByte ? 2 : 1
                         PngLabel {
                             anchors.centerIn: parent
                             horizontalAlignment: Text.AlignHCenter
@@ -99,7 +107,12 @@ ColumnLayout {
                             text: cell.modelData.at + "\n" + cell.modelData.name + "\n" + cell.modelData.hex
                         }
                         TapHandler {
-                            onTapped: view.controller.locate(4, cell.modelData.at)
+                            onTapped: {
+                                if (view.p.pixelBytes?.some(b => b.at === cell.modelData.at))
+                                    view.controller.refine(cell.modelData.channel, cell.modelData.byte);
+                                else
+                                    view.controller.locate(4, cell.modelData.at);
+                            }
                         }
                     }
                 }

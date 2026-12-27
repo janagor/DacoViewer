@@ -1221,6 +1221,16 @@ TEST_CASE("PNG Paeth sample and one token survive arbitrary IDAT cuts")
         CHECK(r.residual == 10);
         CHECK(r.result == 120);
         CHECK(r.sample == 120);
+        REQUIRE(r.pixelBytes.size() == 3);
+        CHECK(r.intervals == std::vector<Range>{ { 11, 14 } });
+        for (unsigned i = 0; i < 3; ++i) {
+            auto &byte = r.pixelBytes[i];
+            CHECK(byte.at == 11 + i);
+            CHECK(byte.producer.number == (s.types[0] ? 1 : 12 + i));
+            CHECK(byte.producer.output.contains(byte.at));
+            CHECK(byte.residual == (i == 0 ? 10 : i + 1));
+            CHECK(byte.prediction + byte.residual == r.channels[i]);
+        }
         if (s.types[0]) {
             CHECK(r.fragments == std::vector<Range>{ { 1048, 1056 } });
             CHECK(r.token.output == Range{ 0, 14 });
@@ -1245,6 +1255,7 @@ TEST_CASE("PNG Paeth sample and one token survive arbitrary IDAT cuts")
         q.at = 7;
         auto marker = explainPng(*a.pngData, q);
         CHECK(marker.isMarker);
+        CHECK(marker.pixelBytes.empty());
         CHECK(marker.filter == 4);
         CHECK(marker.filtered == 7);
         CHECK(marker.result == 0);
@@ -1330,8 +1341,26 @@ TEST_CASE("PNG pass geometry, transparency and verified fixed filter candidates 
                     for (unsigned b = 0; b < (s.depth == 16 ? 2u : 1u); ++b) {
                         PngQuery q;
                         q.pixel = { x, y, c, b };
+                        q.left = x;
+                        q.top = y;
+                        q.width = q.height = 1;
                         auto r = explainPng(*original.pngData, q);
                         REQUIRE(r.error.empty());
+                        REQUIRE(r.pixelBytes.size() == (s.depth * s.channels + 7) / 8);
+                        CHECK(r.neighborhood[12].channels == r.channels);
+                        REQUIRE(r.tile.data.size() == PngTile::stride);
+                        for (unsigned j = 0; j < s.channels; ++j) {
+                            auto &item = r.pixelBytes[j * (s.depth == 16 ? 2 : 1) + b];
+                            CHECK(r.tile.data[PngTile::residual + j] == Byte(item.residual));
+                            CHECK(item.producer.output.contains(item.at));
+                            if (j == c) {
+                                CHECK(item.at == r.filtered);
+                                CHECK(item.prediction == r.prediction);
+                                CHECK(item.result == r.result);
+                                CHECK(item.residual == r.residual);
+                                CHECK(item.producer.number == r.token.number);
+                            }
+                        }
                         CHECK(r.pixel == q.pixel);
                         auto order = q;
                         order.locate = Locate::Sequence;
@@ -1399,6 +1428,9 @@ TEST_CASE("PNG overlap, replay, dynamic tables and damaged bytes")
     CHECK(page.scan.front().at == 100);
     CHECK(page.scan.back().at == 195);
     CHECK(page.filtered == r.filtered);
+    REQUIRE(page.pixelBytes.size() == 4);
+    for (auto &byte : page.pixelBytes)
+        CHECK(byte.producer.number == r.token.number);
     CHECK(page.fragments == r.fragments);
     q.scanFrom = UINT64_MAX;
     Memory dynamic(vectorBytes("trace.png"));
@@ -1423,6 +1455,31 @@ TEST_CASE("PNG overlap, replay, dynamic tables and damaged bytes")
     }
 }
 
+TEST_CASE("PNG sparse replay finds all eight producers across stored block boundaries")
+{
+    Memory file(vectorBytes("stored-rgba16.png"));
+    Limits limits;
+    limits.metadata = 2048;
+    auto image = analyze(file, Format::Png, limits);
+    REQUIRE(image.pngData);
+    PngQuery q;
+    for (unsigned i : { 0u, 3u, 7u }) {
+        q.pixel = { 0, 0, i / 2, i % 2 };
+        auto r = explainPng(*image.pngData, q);
+        REQUIRE(r.error.empty());
+        REQUIRE(r.pixelBytes.size() == 8);
+        CHECK(r.token.number == i + 2);
+        CHECK(r.channels == std::array<unsigned, 4>{ 0x1234, 0x5678, 0x9abc, 0xdef0 });
+        for (unsigned j = 0; j < 8; ++j) {
+            auto &t = r.pixelBytes[j].producer;
+            CHECK(t.number == j + 2);
+            CHECK(t.block == j + 2);
+            CHECK(t.output == Range{ j + 1, j + 2 });
+            CHECK(t.bits == Range{ 104 + 48 * j, 112 + 48 * j });
+        }
+        CHECK_FALSE(explainPng(*image.pngData, q).replayed);
+    }
+}
 TEST_CASE("PNG token coverage distinguishes partial pixels from the displayed residual")
 {
     Memory file(vectorBytes("overlap.png"));
@@ -1439,9 +1496,9 @@ TEST_CASE("PNG token coverage distinguishes partial pixels from the displayed re
     REQUIRE(r.token.output == Range{ 260, 518 });
     REQUIRE(r.pixel.channel == 2);
     REQUIRE(r.tile.data.size() == 3 * PngTile::stride);
-    CHECK(r.tile.data[8] == Byte(PngTile::pixelCovered | PngTile::residualCovered));
-    CHECK(r.tile.data[PngTile::stride + 8] == Byte(PngTile::pixelCovered));
-    CHECK(r.tile.data[2 * PngTile::stride + 8] == Byte{ });
+    CHECK(r.tile.data[PngTile::coverage] == Byte(PngTile::pixelCovered | PngTile::residualCovered));
+    CHECK(r.tile.data[PngTile::stride + PngTile::coverage] == Byte(PngTile::pixelCovered));
+    CHECK(r.tile.data[2 * PngTile::stride + PngTile::coverage] == Byte{ });
 }
 
 TEST_CASE("PNG block replays retain the first instruction across viewport tiles")

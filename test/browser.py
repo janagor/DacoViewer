@@ -117,7 +117,7 @@ window.Worker = class extends Worker {
             if (data.type === "cancelled") report.delay = performance.now() - report.cancel;
             if (data.type !== "batch") return;
             if (this === window.viewerWorker && data.id !== report.expected) return;
-            if (data.kind === 7 && data.pngVersion === 2 && data.bytes.length > 800 && data.bytes.length < 8192) {
+            if (data.kind === 7 && data.pngVersion === 3 && data.bytes.length > 800 && data.bytes.length < 8192) {
                 report.png = Array.from(data.bytes);
             }
             if (this === window.probe && data.kind === 5 && data.id === "solid") {
@@ -267,8 +267,8 @@ def png_selection(page, corpus):
             const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
             ctx.drawImage(bitmap, 0, 0);
             const p = ctx.getImageData(0,0,bitmap.width,bitmap.height).data;
-            const colors = [0xfa8e90, 0xe59926, 0x20584f, 0x6595c9, 0x76e5c4, 0xdcb4ff];
-            let outline=0, counts=colors.map(() => 0), heat=0;
+            const colors = [0xfa8e90, 0x8a8283, 0x20584f, 0x6595c9, 0x76e5c4, 0xdcb4ff];
+            let outline=0, counts=colors.map(() => 0), heat=0, extracted=0;
             for(let i=0;i<p.length;i+=4) {
                 const x=(i/4)%bitmap.width, y=Math.floor((i/4)/bitmap.width);
                 if (y<165 || y>725) continue;
@@ -277,11 +277,12 @@ def png_selection(page, corpus):
                 if (x>705) {
                     const k=colors.indexOf(rgb);
                     if (k>=0) ++counts[k];
+                    if (rgb === 0x000c00) ++extracted;
                     if (p[i]>200 && p[i+1]>120 && p[i+2]===38) ++heat;
                 }
             }
             bitmap.close();
-            counts[1]=heat;
+            counts.push(heat, extracted);
             return [outline,counts];
         }""", png)
 
@@ -311,7 +312,7 @@ def png_selection(page, corpus):
                         count(60, 490, 210, 50, 0x20584f),
                         count(12, ctx.canvas.height-50, 150, 45, 0x23354c)];
             }
-            const p = ctx.getImageData(750, 280, 635, 387).data;
+            const p = ctx.getImageData(750, 330, 635, 337).data;
             let mint=0, amber=0;
             for (let i=0; i<p.length; i+=4) {
                 if (p[i]===118 && p[i+1]===229 && p[i+2]===196) ++mint;
@@ -328,6 +329,16 @@ def png_selection(page, corpus):
         outline, counts = rendered()
         assert outline > 500 and counts[stage] > minimum, (stage, outline, counts)
         assert bool(counts[1]) == (stage == 1), (stage, counts)
+        if stage == 0:
+            page.mouse.click(1052, 180, delay=40)  # Extract G
+            assert rendered()[1][7] > 3000
+            page.mouse.click(460, 500, delay=40)  # Reset to the whole pixel
+            assert rendered()[1][7] == 0
+        if stage == 1:
+            page.mouse.click(772, 716, delay=40)  # Individual R heatmap
+            assert rendered()[1][6] > 10000
+            page.mouse.click(727, 716, delay=40)
+            assert rendered()[1][1] > 10000
         if stage == 4:
             initial, amber = tree_colors()
             assert initial > 500 and not amber, (initial, amber)
@@ -336,15 +347,20 @@ def png_selection(page, corpus):
             assert root < initial, (root, initial)
             page.mouse.click(946, 722)  # Last bit
             assert tree_colors()[0] == initial
-            page.mouse.click(1125, 304)  # Inspect prefix 1
+            page.mouse.click(1146, 350)  # Inspect prefix 1
             assert tree_colors()[1] > 80
             page.mouse.wheel(0, -180)
             page.wait_for_timeout(200)
             page.keyboard.press("r")
             assert tree_colors() == [initial, 0]
-            page.mouse.click(1350, 180)  # Full view and back
+            # Selecting a sibling byte must update the traced instruction.
+            page.mouse.click(950, 195, delay=40)
+            page.wait_for_function("report.png?.[32] === 1 && report.png?.[96] === 12")
+            page.mouse.click(850, 195, delay=40)
+            page.wait_for_function("report.png?.[32] === 0 && report.png?.[96] === 11")
+            page.mouse.click(1350, 234)  # Full view and back
             assert rendered()[0] == 0
-            page.mouse.click(1350, 180)
+            page.mouse.click(1350, 234)
             assert rendered()[0] > 500
             page.set_viewport_size({"width": 750, "height": 660})
             page.wait_for_timeout(350)
@@ -715,7 +731,7 @@ def run(engine, url):
         };
         probe.addEventListener('message', receive);
         const request = (number, bytes) =>
-            probe.postMessage({type:'png',id,version:2,pngVersion:2,request:String(number),
+            probe.postMessage({type:'png',id,version:2,pngVersion:3,request:String(number),
                                bytes:new Uint8Array(bytes)});
         request(1, first);
         setTimeout(() => {

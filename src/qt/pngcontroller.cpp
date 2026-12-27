@@ -101,7 +101,8 @@ QVariantList bitGroups(const PngReply &r)
     structure("Padding", r.paddingBits);
     return groups;
 }
-QVariantMap pointDetails(const PngSummary &s, unsigned width, unsigned height, const PngReply &r)
+QVariantMap pointDetails(const PngSummary &s, unsigned width, unsigned height, const PngReply &r,
+                         bool combined)
 {
     auto c = channels(s);
     auto label = [&](unsigned channel, unsigned byte) {
@@ -116,7 +117,7 @@ QVariantMap pointDetails(const PngSummary &s, unsigned width, unsigned height, c
                                              .arg(b.number)
                                              .arg(types.value(int(b.type)))
                                              .arg(span(b.bits)) } });
-    QVariantMap m{ { "blocks", blocks }, { "bitGroups", bitGroups(r) } };
+    QVariantMap m{ { "blocks", blocks }, { "bitGroups", bitGroups(r) }, { "combined", combined } };
     QVariantList alphabets;
     const QStringList names{ "Code lengths", "Literal / length", "Distance" };
     for (auto i : { 1u, 2u, 0u }) {
@@ -188,15 +189,66 @@ QVariantMap pointDetails(const PngSummary &s, unsigned width, unsigned height, c
         for (int i = 0; i < 25; ++i) {
             int x = int(v.x) + i % 5 - 2, y = int(v.y) + i / 5 - 2;
             auto cell = r.neighborhood[size_t(i)];
+            QStringList samplesText;
+            for (unsigned j = 0; j < s.channels; ++j)
+                samplesText << c.value(int(j)) + " " + QString::number(cell.channels[j]);
             grid.append(QVariantMap{
+                    { "stored", samplesText.join("\n") },
                     { "x", x },
                     { "y", y },
                     { "valid", unsigned(x) < width && unsigned(y) < height },
                     { "value", cell.sample },
                     { "color", "#" + hex(cell.rgba & 255) + hex(cell.rgba >> 8, 6) } });
         }
-        for (unsigned i = 0; i < s.channels; ++i)
+        QStringList stored;
+        for (unsigned i = 0; i < s.channels; ++i) {
             values.append(r.channels[i]);
+            stored << c.value(int(i)) + " " + QString::number(r.channels[i]);
+        }
+        m["stored"] = stored.join("   ");
+        QVariantList bytes;
+        unsigned index = 0;
+        const auto channelBytes = s.depth == 16 ? 2u : 1u;
+        for (auto &item : r.pixelBytes) {
+            auto channel = index / channelBytes, byte = index % channelBytes;
+            auto &producer = item.producer;
+            auto bits = producer.bits;
+            QString symbol, match;
+            if (producer.distance) {
+                symbol = QString("Length symbol %1 · distance symbol %2")
+                                 .arg(producer.symbol)
+                                 .arg(producer.distanceSymbol);
+                match = QString("Match length %1 · distance %2")
+                                .arg(producer.output.length())
+                                .arg(producer.distance);
+            } else if (producer.code.length())
+                symbol = QString("Literal %1").arg(producer.symbol);
+            else if (producer.number) {
+                bits.begin += 8 * (item.at - producer.output.begin);
+                bits.end = bits.begin + 8;
+                symbol = "Stored payload";
+            }
+            bytes.append(QVariantMap{
+                    { "at", double(item.at) },
+                    { "name", label(channel, byte) },
+                    { "channel", channel },
+                    { "byte", byte },
+                    { "prediction", item.prediction },
+                    { "result", item.result },
+                    { "residual", item.residual },
+                    { "hex", hex(item.residual) },
+                    { "signedByte",
+                      item.residual < 128 ? int(item.residual) : int(item.residual) - 256 },
+                    { "token", double(producer.number) },
+                    { "operation", producer.number ? op(producer) : "Unavailable" },
+                    { "match", match },
+                    { "symbol", symbol },
+                    { "bits", producer.number ? span(bits) : QString() },
+                    { "block", double(producer.block) } });
+            ++index;
+        }
+        m["pixelBytes"] = bytes;
+        m["activeByte"] = label(v.channel, v.byte);
         m["grid"] = grid;
         m["values"] = values;
         m["sample"] = r.sample;
@@ -262,6 +314,8 @@ QVariantMap pointDetails(const PngSummary &s, unsigned width, unsigned height, c
                                   { "line", b.line },
                                   { "pass", b.pass },
                                   { "marker", bool(b.marker) },
+                                  { "channel", b.channel },
+                                  { "byte", b.byte },
                                   { "name", b.marker ? "F" : label(b.channel, b.byte) },
                                   { "hex", hex(b.value) },
                                   { "selected", selected },
@@ -430,7 +484,7 @@ QVariantMap Controller::sampleCursor() const
     auto p = m_query.pixel;
     return { { "x", p.x },
              { "y", p.y },
-             { "channel", p.channel },
+             { "channel", m_query.channel() },
              { "byte", p.byte },
              { "gw", m_query.groupWidth },
              { "gh", m_query.groupHeight },
@@ -491,7 +545,7 @@ QVariantMap Controller::breadcrumb() const
     auto p = m_breadcrumb->pixel;
     return { { "x", p.x },
              { "y", p.y },
-             { "c", p.channel },
+             { "c", m_breadcrumb->channel() },
              { "b", p.byte },
              { "gw", m_breadcrumb->groupWidth },
              { "gh", m_breadcrumb->groupHeight } };
@@ -505,23 +559,39 @@ void Controller::followPixel(int x, int y)
 {
     remember();
     auto origin = m_breadcrumb;
-    pin(x, y, int(m_query.pixel.channel), int(m_query.pixel.byte));
+    pin(x, y, m_query.channel(), int(m_query.pixel.byte));
     m_breadcrumb = origin;
     emit cursorChanged();
 }
+void Controller::refine(int channel, int byte)
+{
+    if (m_query.locate != Locate::Pixel || !m_pinned)
+        return;
+    selectPixel(int(m_query.pixel.x), int(m_query.pixel.y), channel, byte, int(m_query.groupWidth),
+                int(m_query.groupHeight), true);
+}
 void Controller::pin(int x, int y, int channel, int byte, int width, int height)
 {
+    selectPixel(x, y, channel, byte, width, height, false);
+}
+void Controller::selectPixel(int x, int y, int channel, int byte, int width, int height,
+                             bool refining)
+{
     if (!m_snapshot || !m_snapshot->png || unsigned(x) >= m_snapshot->width
-        || unsigned(y) >= m_snapshot->height || unsigned(channel) >= m_snapshot->png->channels
+        || unsigned(y) >= m_snapshot->height
+        || (channel != -1 && unsigned(channel) >= m_snapshot->png->channels)
         || unsigned(byte) > unsigned(m_snapshot->png->depth == 16))
         return;
-    m_breadcrumb.reset();
+    if (!refining) {
+        m_breadcrumb.reset();
+        m_query.scanFrom = UINT64_MAX;
+    }
     m_pngScope.clear();
     emit pinned();
     m_pinned = true;
     m_selectionPending = true;
-    m_query.scanFrom = UINT64_MAX;
-    m_query.pixel = { unsigned(x), unsigned(y), unsigned(channel), unsigned(byte) };
+    m_query.combined = channel == -1;
+    m_query.pixel = { unsigned(x), unsigned(y), unsigned(std::max(channel, 0)), unsigned(byte) };
     m_query.groupWidth = std::clamp(unsigned(width), 1u, 64u);
     m_query.groupHeight = std::clamp(unsigned(height), 1u, 64u);
     m_query.locate = Locate::Pixel;
@@ -623,6 +693,7 @@ void Controller::pngRun(int filter)
     // from scratch in the new run.
     bool pinnedBefore = m_pinned && query.locate == Locate::Pixel;
     if (m_breadcrumb) {
+        query.combined = m_breadcrumb->combined;
         query.pixel = m_breadcrumb->pixel;
         query.groupWidth = m_breadcrumb->groupWidth;
         query.groupHeight = m_breadcrumb->groupHeight;
@@ -650,12 +721,17 @@ void Controller::acceptPng(PngReply reply)
         || reply.run != m_generation)
         return;
     if (m_hoverId && reply.request == m_hoverId) {
-        m_hoverText = QString("(%1, %2) · sample %3 · RGBA #%4 · residual %5")
+        auto names = channels(*m_snapshot->png);
+        QStringList values;
+        for (int i = 0; i < names.size(); ++i)
+            if (m_query.combined || i == m_query.channel())
+                values << names[i] + " " + QString::number(reply.channels[size_t(i)]);
+        m_hoverText = QString("(%1, %2) · %3 · RGBA #%4")
                               .arg(reply.pixel.x)
                               .arg(reply.pixel.y)
-                              .arg(reply.sample)
-                              .arg(hex(reply.rgba, 8))
-                              .arg(reply.residual);
+                              .arg(values.join("  "), hex(reply.rgba, 8));
+        if (!m_query.combined)
+            m_hoverText += QString(" · residual %1").arg(reply.residual);
         emit hoverChanged();
         return;
     }
@@ -712,10 +788,14 @@ void Controller::acceptPng(PngReply reply)
         emit resolvingChanged();
         return;
     }
+    if (m_query.locate != Locate::Pixel && m_query.locate != Locate::Sequence && !r.isMarker
+        && !r.blockOnly())
+        m_query.combined = false;
     m_query.pixel = r.pixel;
     m_query.locate = r.blockOnly() ? Locate::Block : r.isMarker ? Locate::Filtered : Locate::Pixel;
     m_query.at = r.blockOnly() ? r.token.block : r.filtered;
-    m_point = pointDetails(*m_snapshot->png, m_snapshot->width, m_snapshot->height, r);
+    m_point = pointDetails(*m_snapshot->png, m_snapshot->width, m_snapshot->height, r,
+                           m_query.combined);
     if (!m_query.step)
         m_point["error"] = "Viewport exceeds 4 million samples · zoom in or reduce window size";
     m_point["pinned"] = m_pinned;

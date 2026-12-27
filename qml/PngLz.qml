@@ -14,6 +14,13 @@ Flickable {
     readonly property var p: controller.point
     readonly property bool match: !!p.distance
     readonly property var bins: p.history ? controller.historyBins() : []
+    function focusByte() {
+        // Switching between a literal and a match changes the rows above the strip.
+        body.ensurePolished();
+        instructions.reveal();
+        const top = body.y + instructions.y;
+        contentY = Math.max(0, Math.min(top, Math.max(contentY, top + instructions.height - height)));
+    }
     contentHeight: body.implicitHeight + 16
     boundsBehavior: Flickable.StopAtBounds
     ScrollBar.vertical: ScrollBar {}
@@ -170,6 +177,7 @@ Flickable {
             }
         }
         PngStrip {
+            id: instructions
             controller: view.controller
             tokens: true
         }

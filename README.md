@@ -117,20 +117,40 @@ image stays on the left, or above the active view on narrow windows.
 Only **Filter** shows the residual image. Open **Technical details** below
 the panes for offsets, conversion, instruction ranges and run comparison.
 
-Open [worked.png](test/corpus/worked.png). Click the bottom-right pixel
-and choose **R**. **Pixel** centers a 5 × 5 neighborhood on the stored
-value and shows the channel values below. Click any populated cell to
-move the pin. The first coordinate is (0, 0). At (1, 1) the left,
-above and upper-left red values are 110, 90 and 88. **Filter** shows how
-Paeth estimates 112 and chooses 110. Adding the residual 10 gives red 120.
-Click a predictor input to follow it and use the pixel breadcrumb to return.
+Open [worked.png](test/corpus/worked.png) and click the bottom-right
+pixel. **Pixel** centers the 5 × 5 neighborhood on (1, 1). Each populated
+cell shows its color and all stored values. Choose **R**, **G** or **B**
+to isolate a component across the grid, with **Grayscale** available
+for comparing intensities. **A** shows alpha as opaque grayscale.
+Indexed images offer the palette color and the stored index. Click a
+neighbor or use the arrow keys to move with the current channel. Click
+the original image again to select the whole pixel.
+
+**Filter** combines RGB residuals and leaves alpha out of the color.
+In signed mode each displayed component is 128 plus its signed residual,
+so a zero residual is mid-gray. **Unsigned** shows the raw bytes.
+The table gives the predictor, residual and reconstructed byte for
+each channel. Select **R** to expand the arithmetic. The left, above
+and upper-left red values are 110, 90 and 88. Paeth estimates 112 and
+chooses 110. Adding the residual 10 gives red 120. Click a predictor
+input to follow it and use the pixel breadcrumb to return.
 
 **Row bytes** shows the filter marker at inflated byte 7 and the residual
 at 11. The reconstructed raster offset is 9. The byte grid wraps by
 scanline and shows pass-local rows for Adam7. Page through 96-byte windows
 without moving the pin, or press **@11** to return to the selected byte.
-A filled cell belongs to the selection, an outline to its instruction.
-Click a filter marker to select its row.
+The whole pixel occupies bytes 11–13. A green fill marks the selected
+bytes. Choose a channel header to highlight it throughout the grid, then
+click a byte for its instruction. Click **All** for combined selection
+or a filter marker to select its row.
+
+**LZ77**, **Huffman / block** and **IDAT** share a strip of the pixel’s
+filtered bytes in hexadecimal. The strip groups bytes by instruction
+number and gives the operation, symbols or logical bit range for the
+current view. With the whole pixel selected, the first channel supplies
+the detailed trace. Click another byte to change the trace while keeping
+the same pixel. The highlighted byte follows you between views. Choose
+**R 0A** for the example below.
 
 **LZ77** identifies instruction 12, a literal with value 10.
 **Huffman / block** highlights its fixed code `00111010` in turquoise.
@@ -167,11 +187,11 @@ payload byte. The original file cannot reveal discarded encoder choices.
   stepping to a sample outside the viewport brings that destination into
   view. Panning alone leaves the selection where it was.
 - A solid outline marks the selection. Dashed outlines show predictor
-  inputs. Blue and amber show negative and positive signed residuals.
-  **Unsigned** displays magnitudes from 0 to 255. Alpha is inspected like
-  any other channel. Display colors use integer scaling to RGBA8 without
-  color management. The stored sample and any transparency key retain
-  their original precision.
+  inputs. In a single channel, blue and amber show negative and positive
+  signed residuals. **Unsigned** displays values from 0 to 255 as
+  grayscale. Choose **A** to inspect alpha residuals. Display colors use
+  integer scaling to RGBA8 without color management. The stored sample
+  and any transparency key retain their original precision.
 - In **LZ77**, green marks the current instruction’s output. The raster
   highlights each pixel with at least one affected byte, including
   partial-pixel matches and all samples sharing a packed byte.
@@ -182,14 +202,16 @@ payload byte. The original file cannot reveal discarded encoder choices.
   and advances in production order, including overlapping reads.
 - Use [packed.png](test/corpus/packed.png) to inspect a packed byte before
   extracting a sample, [grayalpha.png](test/corpus/grayalpha.png) to
-  switch between high and low bytes and [passes.png](test/corpus/passes.png)
-  for Adam7. Predictors use the previous row of the same pass. A filter
+  switch between **High** and **Low** in Filter and
+  [passes.png](test/corpus/passes.png) for Adam7. Predictors use the
+  previous row of the same pass. A filter
   marker highlights only the horizontal positions in its pass row. Its
   Pixel and Filter panels give the scanline, filter type and inflated
-  marker offset. Reverse navigation to a shared sample byte starts at
-  its first sample. The **↩ Pixel**
-  button returns to the pinned coordinate and channel after following
-  dependencies, including a jump through **File view**.
+  marker offset. For packed samples the filter and producer refer to
+  the entire packed byte. Selecting it in the strip keeps the chosen
+  sample. Reverse navigation from elsewhere starts at the first sample.
+  The **↩ Pixel** button returns to the pinned coordinate and channel
+  after following dependencies, including a jump through **File view**.
 - **Play**, **Back**, **Step** and the timeline use one cursor. **This pixel**
   plays from IDAT to Pixel for the original, and from Pixel to IDAT
   for experiments. Pixel and row steps follow scan order while token
@@ -261,9 +283,10 @@ the remaining output allowance. The IDAT segment map and chunk tree
 share the metadata budget. If the complete map cannot fit, navigation
 falls back to the file view. The interactive trace reserves up to one
 quarter of the remaining metadata allowance, capped at 8 MiB. A miss can
-replay the bounded zlib stream, retaining one block and at most 25
-neighboring tokens. At actual size and above, the viewer assembles
-full-resolution tiles of up to 512 × 512 samples, one reply at a time.
+replay the bounded zlib stream. It keeps one block with at most 25
+tokens for browsing and a window of up to 65 producer records for
+pixels crossing block boundaries. At actual size and above, the viewer
+assembles tiles of up to 512 × 512 samples, one reply at a time.
 The viewport holds up to 4,194,304 samples, with coarser sampling for
 zoomed-out overviews. Coordinates always resolve against the full raster.
 The scanline window holds 96 bytes. The tree shows at most 31 nodes.

@@ -903,6 +903,9 @@ TEST_CASE("PNG worker messages keep query identity and physical range precision"
     PngReply reply;
     reply.request = q.request;
     reply.neighborhood[12] = { 0xabcd, 0xabcdef10 };
+    reply.neighborhood[12].channels[2] = 65534;
+    reply.pixelBytes.resize(8);
+    reply.pixelBytes.back().producer.bits = { q.at, q.at + 3 };
     reply.channels[1] = 12345;
     reply.eob = { q.at, "101", { { q.at, q.at + 3 } } };
     reply.fragments = { { q.at, q.at + 3 }, { q.at + 99, q.at + 103 } };
@@ -914,6 +917,9 @@ TEST_CASE("PNG worker messages keep query identity and physical range precision"
     CHECK(packet.done());
     CHECK(decoded.request == q.request);
     CHECK(decoded.neighborhood[12].sample == 0xabcd);
+    CHECK(decoded.neighborhood[12].channels[2] == 65534);
+    REQUIRE(decoded.pixelBytes.size() == 8);
+    CHECK(decoded.pixelBytes.back().producer.bits == Range{ q.at, q.at + 3 });
     CHECK(decoded.channels[1] == 12345);
     CHECK(decoded.eob.fragments == reply.eob.fragments);
     CHECK(decoded.eob.begin == q.at);

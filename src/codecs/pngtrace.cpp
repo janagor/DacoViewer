@@ -69,8 +69,31 @@ void PngTrace::append(const tr::event &e)
     // output cursor, possibly one past the last scanline.
     if (op && e.bytes_.begin_ == e.bytes_.end_)
         return;
-    if (op)
+    Instruction t;
+    if (op) {
         ++totals.tokens;
+        if (!complete && (!replay || adjacent.size() >= 65))
+            return;
+        t = { totals.tokens,
+              e.sequence_,
+              e.block_,
+              range(e.bytes_),
+              range(e.bits_),
+              range(op->literal_length_.bits_),
+              range(op->distance_code_.bits_),
+              op->distance_,
+              op->literal_length_.value_,
+              op->distance_code_.value_ };
+        // A replay's token window is block-local. A pixel can extend seven
+        // instructions either side of any of its 25 entries. Keep that
+        // neighborhood across blocks without retaining extra codebooks.
+        if (replay) {
+            if (!found && adjacent.size() >= 32)
+                adjacent.pop_front();
+            if (adjacent.size() < 65)
+                adjacent.push_back(t);
+        }
+    }
     if (!complete)
         return;
     auto charge = [&](size_t n) {
@@ -110,16 +133,6 @@ void PngTrace::append(const tr::event &e)
     if (op) {
         if (!charge(sizeof(Instruction) + 32))
             return;
-        Instruction t{ totals.tokens,
-                       e.sequence_,
-                       e.block_,
-                       range(e.bytes_),
-                       range(e.bits_),
-                       range(op->literal_length_.bits_),
-                       range(op->distance_code_.bits_),
-                       op->distance_,
-                       op->literal_length_.value_,
-                       op->distance_code_.value_ };
         if (replay) {
             if (!found && tokens.size() >= 12)
                 tokens.pop_front();

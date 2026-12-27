@@ -28,6 +28,7 @@ ListView {
         required property var modelData
         text: modelData.label
         highlighted: modelData.n === strip.current
+        objectName: strip.tokens && highlighted ? "pngActiveToken" : ""
         onClicked: strip.controller.locate(strip.tokens ? 2 : 3, modelData.n)
     }
 }

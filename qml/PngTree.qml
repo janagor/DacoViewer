@@ -29,6 +29,12 @@ ColumnLayout {
     property bool available: false
     property bool ready: false
 
+    function focusByte() {
+        selector.currentIndex = 0;
+        sync();
+        if (selected)
+            graph.reveal(selected);
+    }
     function trace() {
         walk.stop();
         prefix = "-";
@@ -153,6 +159,7 @@ ColumnLayout {
             onClicked: graph.fit()
         }
         PngButton {
+            objectName: "pngFocusTree"
             enabled: view.available && (view.inspecting || !!view.selected)
             text: "Focus"
             onClicked: graph.focusPath(view.path)

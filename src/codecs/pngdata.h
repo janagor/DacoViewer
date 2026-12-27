@@ -25,6 +25,8 @@ struct PngTrace
 {
     std::deque<Block> blocks;
     std::deque<Instruction> tokens;
+    // Replay keeps adjacent producers even across intervening empty blocks.
+    std::deque<Instruction> adjacent;
     std::deque<Codebook> tables;
     PngSummary totals;
     size_t remaining = 0;

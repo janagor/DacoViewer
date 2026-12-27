@@ -147,7 +147,7 @@ display scaling happen after extraction.
 
 The source generation remains stable across experiments. Each run has a
 fresh worker generation and each query a fresh serial number. Replies
-must match all three. PNG message version 2 uses binary 64-bit fields
+must match all three. PNG message version 3 uses binary 64-bit fields
 inside the version 2 worker envelope. Credit limits each transfer to a
 64 KiB fragment, with an aggregate 3 MiB reply ceiling. New queries
 replace queued work. File pages remain available while a PNG query is
@@ -158,12 +158,23 @@ worker yields between bounded steps.
 A replay targeting a block retains its beginning and services subsequent
 tiles for the same block. The token window for a byte-targeted replay
 may begin mid-block, so a block lookup needs its own replay.
+A second window keeps up to 65 producer records, including up to 32
+preceding instructions. It spans block boundaries and covers the browsing
+window and up to seven more instructions on either side for RGBA16.
+No extra block tables are needed. A pixel reply carries one to eight
+filtered bytes, each with a predictor, result and producer. Stored
+extents use the exact eight payload bits for each byte.
 
 Each viewport is assembled from sequential 512 × 512 tiles. At most one
-36 MiB display buffer and one 36 MiB staging buffer hold the nine-byte
-samples. A newer request discards any unfinished frame. Both image panes
-share the completed buffer. The residual surface exists only during Filter.
-The session stores the return coordinate, channel, byte and region. A
+40 MiB display buffer and one 40 MiB staging buffer hold the ten-byte
+samples. A sample includes RGBA8, four residual slots in stored channel
+order for the chosen byte position, a pass ID and coverage flags.
+A newer request discards any unfinished frame. Both image panes share
+the completed buffer. The residual surface exists only during Filter.
+The session stores the return coordinate, optional channel, byte and
+region. For a combined selection, a concrete first-channel byte supplies
+the detailed instruction and file links. All stored bytes remain selected
+in the scan grid. Channel refinement preserves the region and row page. A
 stage change reuses the pending sample request. Leaving a separately
 paged row window resets the page and supersedes any obsolete reply.
 Each accepted reply carries a full-resolution 5 × 5 neighborhood and

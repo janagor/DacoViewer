@@ -58,6 +58,9 @@ int main()
     if (r.sample != 120 || r.prediction != 110 || r.residual != 10 || r.filtered != 11
         || r.neighborhood[12].sample != 120 || r.neighborhood[11].sample != 110
         || r.neighborhood[7].sample != 90 || r.neighborhood[13].rgba != 0 || r.channels[0] != 120
+        || r.neighborhood[12].channels != std::array<unsigned, 4>{ 120, 12, 14, 0 }
+        || r.pixelBytes.size() != 3 || r.pixelBytes[2].producer.number != 14
+        || r.pixelBytes[1].residual != 2 || r.pixelBytes[2].result != 14
         || r.header.bits.size() != 3 || r.eob.bits != "0000000" || r.eob.fragments.empty()
         || r.scan.at(11).line != 1 || r.token.bits != Range{ 107, 115 }
         || r.fragments != std::vector<Range>{ { 1683, 1688 }, { 1784, 1787 } })

@@ -21,6 +21,12 @@ Flickable {
         position = "";
         fields = p.bitGroups || [];
     }
+    function focusByte() {
+        position = "";
+        ribbon.reveal();
+        // On short screens show the field names and digits before the file links.
+        contentY = Math.max(0, body.y + ribbon.y - Math.max(0, height - ribbon.height));
+    }
     contentHeight: body.implicitHeight + 20
     boundsBehavior: Flickable.StopAtBounds
     ScrollBar.vertical: ScrollBar {}

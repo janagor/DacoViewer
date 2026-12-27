@@ -9,7 +9,8 @@ void PngSurface::paint(QPainter *painter)
     auto n = [&](const char *key) { return o.value(key).toInt(); };
     auto data = o.value("tile").toByteArray();
     int w = n("tw"), h = n("th"), step = n("step");
-    constexpr int stride = dacoviewer::PngTile::stride;
+    using Tile = dacoviewer::PngTile;
+    constexpr int stride = Tile::stride;
     if (w <= 0 || h <= 0 || step <= 0 || data.size() != w * h * stride)
         return;
     double zoom = m_view.value("zoom").toDouble();
@@ -22,7 +23,11 @@ void PngSurface::paint(QPainter *painter)
     bool heat = m_view.value("heat").toBool(), raw = m_view.value("raw").toBool();
     bool overlay = m_view.value("overlay").toBool();
     bool linked = m_view.value("linked").toBool() && n("pinned");
-    auto coverage = heat ? dacoviewer::PngTile::residualCovered : dacoviewer::PngTile::pixelCovered;
+    auto coverage = heat ? Tile::residualCovered : Tile::pixelCovered;
+    int channel = std::clamp(n("channel"), 0, 3);
+    bool combined = n("combined");
+    bool rgb = m_view.value("rgb").toBool();
+    auto combinedLevel = [raw](int v) { return raw ? v : (v + 128) % 256; };
     auto texel = [&](int i, int j) {
         return reinterpret_cast<const uchar *>(data.constData()) + (j * w + i) * stride;
     };
@@ -34,16 +39,20 @@ void PngSurface::paint(QPainter *painter)
         for (int i = 0; i < w; ++i) {
             auto *v = texel(i, j);
             QRgb color = qRgba(v[0], v[1], v[2], v[3]);
-            if (heat) {
-                int value = v[6];
+            if (heat && combined) {
+                auto *res = v + Tile::residual;
+                color = qRgb(combinedLevel(res[0]), combinedLevel(res[rgb ? 1 : 0]),
+                             combinedLevel(res[rgb ? 2 : 0]));
+            } else if (heat) {
+                int value = v[Tile::residual + channel];
                 int level = std::min(255, 60 + int(18 * std::sqrt(std::min(value, 256 - value))));
                 color = raw            ? qRgb(value, value, value)
                         : value == 0   ? qRgb(42, 52, 61)
                         : value >= 128 ? qRgb(36, level * 3 / 4, level)
                                        : qRgb(level, level * 2 / 3, 38);
-            } else if (overlay && v[7] >= 1 && v[7] <= 7)
-                color = colors[v[7] - 1];
-            if (linked && (v[8] & coverage))
+            } else if (overlay && v[Tile::pass] >= 1 && v[Tile::pass] <= 7)
+                color = colors[v[Tile::pass] - 1];
+            if (linked && (v[Tile::coverage] & coverage))
                 color = 0xff35cba4;
             row[i] = color;
         }
@@ -69,12 +78,21 @@ void PngSurface::paint(QPainter *painter)
                 painter->drawRect(cell);
                 if (zoom >= 46) {
                     auto *v = texel(i, j);
-                    int number = heat ? (raw || v[6] < 128 ? v[6] : v[6] - 256) : v[4] * 256 + v[5];
-                    auto text = QString::number(number);
+                    auto number = [raw, v](int c) {
+                        auto b = v[Tile::residual + c];
+                        return QString::number(raw || b < 128 ? b : b - 256);
+                    };
+                    QString text;
+                    if (!heat)
+                        text = QColor(v[0], v[1], v[2]).name();
+                    else if (combined && rgb)
+                        text = number(0) + "\n" + number(1) + "\n" + number(2);
+                    else
+                        text = number(channel);
                     if (zoom >= 72)
                         text = QString("%1,%2\n").arg(x).arg(y) + text;
                     if (overlay && !heat)
-                        text += "\nP" + QString::number(v[7]);
+                        text += "\nP" + QString::number(v[Tile::pass]);
                     painter->setPen(Qt::black);
                     painter->drawText(cell.translated(1, 1), Qt::AlignCenter, text);
                     painter->setPen(Qt::white);

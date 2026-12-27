@@ -64,6 +64,12 @@ constexpr Example examples[] = {
 inline Bytes vectorBytes(std::string_view name)
 {
     static constexpr std::pair<std::string_view, std::string_view> files[] = {
+        // One RGBA16 pixel, filter 0, each byte in a separate stored block.
+        { "stored-rgba16.png",
+          "89504e470d0a1a0a0000000d49484452000000010000000110060000004f8518ca"
+          "0000003c494441547801000100feff00000100feff12000100feff34000100feff56"
+          "000100feff78000100feff9a000100feffbc000100feffde010100fefff00da90439"
+          "009cdf430000000049454e44ae426082" },
 #include "vectors.inc"
     };
     Bytes bytes;

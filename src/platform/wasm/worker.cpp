@@ -37,7 +37,7 @@ EM_JS(void, startWorker, (Worker *owner,unsigned capabilities), {
                 return;
             }
             if(data.type==="batch" && bridge.id===data.id){
-                if(data.kind>=6 && (data.pngVersion!==2 || data.request!==bridge.pngRequest)) return;
+                if(data.kind>=6 && (data.pngVersion!==3 || data.request!==bridge.pngRequest)) return;
                 // Up to four ByteRows pages and one credit-controlled PNG packet.
                 if(bridge.queue.length>=5 || !(data.bytes instanceof Uint8Array) || data.bytes.length>65536){
                     bridge.state=-1;
@@ -131,7 +131,7 @@ EM_JS(int,receive,(Byte* target,unsigned *size,double *offset),{
     HEAPU32[size>>2]=data.bytes.length;
     HEAPF64[offset>>3]=data.offset;
     if(data.kind===6)
-        bridge.worker.postMessage({type:"pngCredit",id:bridge.id,version:2,pngVersion:2,request:data.request});
+        bridge.worker.postMessage({type:"pngCredit",id:bridge.id,version:2,pngVersion:3,request:data.request});
     if(data.kind>0 && data.kind<4)
         bridge.worker.postMessage({type:"credit",id:bridge.id,version:2});
     return data.kind;
@@ -155,7 +155,7 @@ void Worker::png(PngQuery q)
         bridge.pngRequest=UTF8ToString($0);
         bridge.queue=bridge.queue.filter(item=>item.kind<6);
         const bytes=HEAPU8.slice($1,$1+$2);
-        bridge.worker.postMessage({type:"png",version:2,pngVersion:2,id:bridge.id,request:bridge.pngRequest,bytes},[bytes.buffer]);
+        bridge.worker.postMessage({type:"png",version:2,pngVersion:3,id:bridge.id,request:bridge.pngRequest,bytes},[bytes.buffer]);
     },requestId.c_str(),writer.bytes.data(),writer.bytes.size());
     // clang-format on
 }
@@ -205,12 +205,17 @@ std::optional<Reply> Worker::poll()
         protocol::pngReply(packet, result);
         auto &tile = result.tile;
         if (!packet.done()
-            || (result.blockOnly() && std::ranges::find(result.blocks, result.token.block,
-                                                       &Block::number) == result.blocks.end())
-            || tile.width > 2048 || tile.height > 2048
-            || tile.width * tile.height > 512 * 512 || !tile.step
-            || tile.data.size() != tile.width * tile.height * tile.stride || result.filter > 4
-            || result.adaptive > 4 || result.pixel.channel >= 4)
+            || (result.blockOnly()
+                && std::ranges::find(result.blocks, result.token.block, &Block::number)
+                        == result.blocks.end())
+            || tile.width > 2048 || tile.height > 2048 || tile.width * tile.height > 512 * 512
+            || !tile.step || tile.data.size() != tile.width * tile.height * tile.stride
+            || result.filter > 4 || result.adaptive > 4 || result.pixel.channel >= 4
+            || result.pixel.byte > 1
+            || std::ranges::any_of(result.pixelBytes, [](const PixelByte &b) {
+                   return b.prediction > 255 || b.residual > 255 || b.result > 255
+                           || (b.producer.number && !b.producer.output.contains(b.at));
+               }))
             return failure();
         return Reply{ std::move(result) };
     }

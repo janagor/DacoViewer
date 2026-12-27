@@ -46,17 +46,20 @@ unsigned sample(const Bytes &bytes, Offset start, unsigned index, unsigned depth
         return v * 256 + octet(bytes, start + bit / 8 + 1);
     return (v >> (8 - depth - bit % 8)) & ((1u << depth) - 1);
 }
-unsigned rgba(const PngData &d, Pixel px, unsigned &value, std::string *description = nullptr)
+unsigned rgba(const PngData &d, Pixel px, std::array<unsigned, 4> *stored = nullptr,
+              std::string *description = nullptr)
 {
     auto &s = d.summary;
-    unsigned samples[4]{ }, colors[4]{ 0, 0, 0, 255 };
+    std::array<unsigned, 4> samples{ }, colors{ 0, 0, 0, 255 };
     for (unsigned i = 0; i < s.channels; ++i) {
         auto v = sample(d.raster, px.y * d.header.row_bytes_, px.x * s.channels + i, s.depth);
         samples[i] = v;
         colors[i] = v * 255 / ((1u << s.depth) - 1);
     }
-    value = samples[px.channel];
+    if (stored)
+        *stored = samples;
     if (s.indexed) {
+        auto value = samples[0];
         auto c = d.palette[value];
         if (description) {
             *description = "PLTE[" + to_string(value) + "] @ file " + to_string(d.plte + 3 * value)
@@ -187,23 +190,30 @@ void drawTile(const PngData &d, const PngQuery &q, PngReply &r, StopToken stop)
     t.data.reserve(t.width * t.height * t.stride);
     const auto pixelBytes = (s.channels * s.depth + 7) / 8;
     const auto byteInPixel = r.pixel.channel * s.depth / 8 + r.pixel.byte;
+    const auto channelBytes = s.depth == 16 ? 2u : 1u;
     const auto output = r.token.output;
     for (unsigned y = 0; y < t.height; ++y) {
         if (stop.stop_requested())
             return;
         for (unsigned x = 0; x < t.width; ++x) {
             Pixel px{ t.left + x * t.step, t.top + y * t.step, r.pixel.channel, r.pixel.byte };
-            unsigned value = 0;
-            auto color = rgba(d, px, value);
+            auto color = rgba(d, px);
             auto &p = d.pass(px);
             auto at = p.offset(px, s.depth, s.channels);
             for (unsigned shift : { 24u, 16u, 8u, 0u })
                 t.data.push_back(Byte((color >> shift) & 255));
-            t.data.push_back(Byte(value >> 8));
-            t.data.push_back(Byte(value & 255));
-            t.data.push_back(Byte(d.residual(at)));
-            t.data.push_back(Byte(p.id));
             auto first = at - byteInPixel;
+            auto marker = first - (first - p.start) % p.stride;
+            auto filter = octet(d.rows, marker);
+            for (unsigned c = 0; c < 4; ++c) {
+                unsigned residual = 0;
+                if (c < s.channels) {
+                    auto k = first + c * channelBytes + r.pixel.byte;
+                    residual = (octet(d.rows, k) - inputs(d, p, k).predict(filter)) & 255;
+                }
+                t.data.push_back(Byte(residual));
+            }
+            t.data.push_back(Byte(p.id));
             auto coverage = first < output.end && output.begin < first + pixelBytes
                     ? PngTile::pixelCovered
                     : 0u;
@@ -346,8 +356,13 @@ PngReply explainPng(PngData &d, const PngQuery &q, StopToken stop)
     auto selectedBlock = token ? token->block : by == Locate::Block ? at : 0;
     bool incompleteBlock = !trace->blocks.empty() && trace->blocks.back().number == selectedBlock
             && (!trace->blocks.back().bits.length() || trace->omittedPadding);
+    // A retained instruction can be in a complete block yet the next
+    // byte of the same pixel can lie beyond the retained token prefix.
+    auto pixelBytes = (s.channels * s.depth + 7) / 8;
+    bool nearEnd = token && trace->tokens.back().output.end < s.filtered
+            && token->output.end + pixelBytes - 1 > trace->tokens.back().output.end;
     if (by != Locate::Hover && !trace->complete && s.tokens
-        && ((!token && !hasBlock()) || incompleteBlock)) {
+        && ((!token && !hasBlock()) || incompleteBlock || nearEnd)) {
         // A byte-targeted replay can start in the middle of a block. Only
         // a replay aimed at this block retained its beginning. Reuse that
         // exact window across tiles, including blocks without any tokens.
@@ -430,7 +445,8 @@ PngReply explainPng(PngData &d, const PngQuery &q, StopToken stop)
         r.prediction = v.predict(r.filter);
         r.residual = d.residual(at);
         r.result = octet(d.rows, at);
-        r.rgba = rgba(d, px, r.sample, &r.colors);
+        r.rgba = rgba(d, px, &r.channels, &r.colors);
+        r.sample = r.channels[px.channel];
     }
     if (q.locate == Locate::Hover)
         return r;
@@ -447,16 +463,29 @@ PngReply explainPng(PngData &d, const PngQuery &q, StopToken stop)
     }
     r.adaptive = unsigned(std::ranges::min_element(r.scores) - r.scores.begin());
     if (!r.isMarker) {
+        auto begin = p.offset({ px.x, px.y }, s.depth, s.channels);
+        for (auto k = begin; k < begin + r.distance; ++k) {
+            auto prediction = inputs(d, p, k).predict(r.filter);
+            auto result = octet(d.rows, k);
+            PixelByte b{ k, prediction, (result - prediction) & 255, result, { } };
+            if (trace->replay) {
+                for (auto &item : trace->adjacent)
+                    if (item.output.contains(k)) {
+                        b.producer = item;
+                        break;
+                    }
+            } else if (auto *item = trace->find(Locate::Filtered, k))
+                b.producer = *item;
+            r.pixelBytes.push_back(b);
+        }
         for (unsigned i = 0; i < r.neighborhood.size(); ++i) {
             Pixel cell{ px.x + i % 5 - 2, px.y + i / 5 - 2, px.channel };
             if (cell.x < layout.width_ && cell.y < layout.height_) {
                 auto &n = r.neighborhood[i];
-                n.rgba = rgba(d, cell, n.sample);
+                n.rgba = rgba(d, cell, &n.channels);
+                n.sample = n.channels[cell.channel];
             }
         }
-        for (unsigned c = 0; c < s.channels; ++c)
-            r.channels[c] =
-                    sample(d.raster, px.y * d.header.row_bytes_, px.x * s.channels + c, s.depth);
     }
     auto first = q.scanFrom < s.filtered ? q.scanFrom : at > 32 ? at - 32 : 0;
     for (Offset i = first; i < std::min(s.filtered, first + 96); ++i) {
@@ -488,7 +517,7 @@ PngReply explainPng(PngData &d, const PngQuery &q, StopToken stop)
                 }
         }
     } else
-        r.intervals.push_back({ at, at + 1 });
+        r.intervals.push_back({ r.pixelBytes.front().at, r.pixelBytes.back().at + 1 });
     drawTile(d, q, r, stop);
     return r;
 }

@@ -256,6 +256,43 @@ int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
     QCoreApplication::sendEvent(quick, &key);
     if (!resolve() || controller.point()["sample"].toInt() != 120)
         return 89;
+    auto pressItem = [&](const QString &name) {
+        pause();
+        return click(find(quick->contentItem(), name));
+    };
+    auto swatch = [&](int i) {
+        auto *item = find(quick->contentItem(), "pngSwatch" + QString::number(i));
+        return item ? item->property("color").value<QColor>() : QColor();
+    };
+    if (!controller.point()["combined"].toBool() || swatch(12) != QColor(120, 12, 14)
+        || !pressItem("pngChannel1") || swatch(12) != QColor(0, 12, 0)
+        || swatch(11) != QColor(0, 10, 0) || !pressItem("pngGrayscale")
+        || swatch(12) != QColor(12, 12, 12))
+        return 145;
+    auto zoom = panel->property("zoom").toDouble();
+    if (!gesture(raster,
+                 { panel->property("ox").toDouble() + 1.5 * zoom,
+                   panel->property("oy").toDouble() + 1.5 * zoom })
+        || !controller.point()["combined"].toBool() || controller.point()["x"].toInt() != 1)
+        return 146;
+    panel->setProperty("stage", 1);
+    if (!pressItem("pngPredictor2") || controller.point()["residual"].toInt() != 3
+        || controller.point()["combined"].toBool() || !pressItem("pngCombined"))
+        return 147;
+    panel->setProperty("stage", 2);
+    if (!pressItem("pngChannel1") || !pressItem("pngByteAt13")
+        || controller.point()["token"].toInt() != 14)
+        return 148;
+    for (int stage : { 3, 4, 5 }) {
+        panel->setProperty("stage", stage);
+        if (!pressItem("pngProducer12") || controller.point()["token"].toInt() != 13
+            || controller.point()["at"].toInt() != 12 || !pressItem("pngProducer13")
+            || controller.point()["token"].toInt() != 14)
+            return 149;
+    }
+    controller.pin(1, 1);
+    if (!resolve())
+        return 150;
     // No event processing between requesting a dependency and returning.
     // The pending lookup must lose to the newly requested original pin.
     for (bool neighbor : { true, false }) {
@@ -284,6 +321,62 @@ int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
                 || (size.width() == 700
                     && stage->mapToScene({ }).y() <= raster->mapToScene({ }).y()))
                 return 90;
+            if (size.width() == 700 && (i == 3 || i == 5)) {
+                // In the stacked layout the detail view is short enough that
+                // scrolling can bring its content over the producer buttons.
+                auto *strip = find(quick->contentItem(), "pngProducers");
+                if (!strip || !resolve() || !stage->setProperty("contentY", 0.0))
+                    return 160;
+                pause();
+                auto stripImage = [&] {
+                    auto rect = strip->mapRectToScene(strip->boundingRect().adjusted(2, 2, -2, -4));
+                    auto scale = quick->devicePixelRatio();
+                    return quick->grabWindow().copy(
+                            QRectF(rect.topLeft() * scale, rect.size() * scale).toAlignedRect());
+                };
+                auto before = stripImage();
+                if (before.isNull() || !stage->setProperty("contentY", 65.0))
+                    return 161;
+                pause();
+                if (stage->property("contentY").toDouble() < 60 || stripImage() != before
+                    || !pressItem("pngProducer12") || controller.point()["at"].toInt() != 12)
+                    return 162;
+                if (i == 3 && !untilRendered([&] {
+                        auto *tokens = find(stage, "pngTokenStrip");
+                        auto *active = find(stage, "pngActiveToken");
+                        return tokens && active && tokens->property("current").toInt() == 13
+                                && active->property("highlighted").toBool()
+                                && tokens->boundingRect().contains(
+                                        active->mapRectToItem(tokens, active->boundingRect()))
+                                && stage->boundingRect().contains(
+                                        active->mapRectToItem(stage, active->boundingRect()));
+                    }))
+                    return 170;
+                if (!pressItem("pngProducer11") || controller.point()["at"].toInt() != 11)
+                    return 162;
+                // The ribbon is taller than the viewport. All selected digits
+                // must still fit, even if the file buttons need a scroll.
+                if (i == 5 && !untilRendered([&] {
+                        auto fields = controller.point()["bitGroups"].toList();
+                        int count = 0;
+                        for (int j = 0; j < fields.size(); ++j) {
+                            auto field = fields[j].toMap();
+                            if (!field["selected"].toBool())
+                                continue;
+                            auto digits = field["bits"].toString();
+                            for (int k = 0; k < digits.size(); ++k) {
+                                auto *bit = find(stage, QString("pngBit%1_%2").arg(j).arg(k));
+                                if (!bit
+                                    || !stage->boundingRect().contains(
+                                            bit->mapRectToItem(stage, bit->boundingRect())))
+                                    return false;
+                                ++count;
+                            }
+                        }
+                        return count == 8;
+                    }))
+                    return 167;
+            }
             if (i == 4) {
                 auto *graph = stage->findChild<HuffmanGraph *>("pngGraph");
                 auto press = [&](QString name) { return click(find(stage, name)); };
@@ -591,17 +684,79 @@ int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
         controller.open(QUrl::fromLocalFile(pngFile.fileName()));
         return resolve();
     };
+    // All eight bytes use distinct producers. Switching stages changes the
+    // widths of the groups without changing the pin or the active byte.
+    quick->resize(1030, 760);
+    if (!openPng("stored-rgba16.png"))
+        return 163;
+    panel = window.findChild<QObject *>("pngInspector");
+    controller.pin(0, 0, 3, 1);
+    if (!resolve() || !panel)
+        return 164;
+    auto visibleByte = [&] {
+        auto *strip = find(quick->contentItem(), "pngProducers");
+        auto *entry = find(quick->contentItem(), "pngProducer8");
+        if (!strip || !entry || !entry->isVisible() || !entry->property("highlighted").toBool()
+            || controller.resolving() || controller.point()["at"].toInt() != 8)
+            return false;
+        auto rect = entry->mapRectToItem(strip, entry->boundingRect());
+        return strip->boundingRect().contains(rect);
+    };
+    for (int stage : { 3, 5, 4, 3, 4, 5 }) {
+        panel->setProperty("stage", stage);
+        if (!untilRendered(visibleByte))
+            return 165;
+    }
+    quick->resize(1300, 820);
+    if (!untilRendered(visibleByte))
+        return 166;
+    if (!openPng("alpha.png"))
+        return 157;
+    panel = window.findChild<QObject *>("pngInspector");
+    controller.pin(0, 0);
+    if (!resolve() || !panel || controller.point()["stored"] != "R 255   G 0   B 0   A 128"
+        || !pressItem("pngChannel3") || swatch(12) != QColor(128, 128, 128)
+        || swatch(13) != QColor(255, 255, 255) || !pressItem("pngCombined"))
+        return 158;
+    panel->setProperty("scaleFactor", 32.0);
+    panel->setProperty("stage", 1);
+    auto heatColor = [&](QRgb expected) {
+        return untilRendered([&] {
+            auto *heat = panel->findChild<QQuickItem *>("pngHeat");
+            if (!heat || controller.resolving())
+                return false;
+            auto at = heat->mapToScene(
+                    { panel->property("ox").toDouble() + 8, panel->property("oy").toDouble() + 8 });
+            return quick->grabWindow().pixel((at * quick->devicePixelRatio()).toPoint())
+                    == expected;
+        });
+    };
+    if (!heatColor(qRgb(127, 128, 128)) || !pressItem("pngUnsigned") || !heatColor(qRgb(255, 0, 0))
+        || !pressItem("pngChannel3") || !heatColor(qRgb(128, 128, 128)))
+        return 159;
+    // At path zoom the two leaves are far apart. A single click must pan
+    // to the newly selected code, in both directions.
+    controller.pin(0, 0);
+    if (!resolve() || !panel->setProperty("stage", 4) || !pressItem("pngFocusTree"))
+        return 168;
+    auto *tree = panel->findChild<HuffmanGraph *>("pngGraph");
+    auto revealed = [&](int literal) {
+        return untilRendered([&] {
+            auto path = controller.point()["literalCode"].toString();
+            return tree && tree->describe(path) == QString("Literal %1").arg(literal)
+                    && tree->boundingRect().contains(tree->position(path));
+        });
+    };
+    if (!revealed(255) || !pressItem("pngProducer2") || !revealed(0) || !pressItem("pngProducer1")
+        || !revealed(255))
+        return 169;
     if (!openPng("grayalpha.png"))
         return 71;
     panel = window.findChild<QObject *>("pngInspector");
-    auto *channels = window.findChild<QObject *>("pngChannel");
-    auto *bytes = window.findChild<QObject *>("pngByte");
-    if (!panel || !channels || !bytes)
+    if (!panel || window.findChild<QObject *>("pngChannel")
+        || window.findChild<QObject *>("pngByte"))
         return 79;
-    // Do not process any worker replies between these individual actions.
-    auto activate = [](QObject *selector, int index) {
-        return QMetaObject::invokeMethod(selector, "activated", Q_ARG(int, index));
-    };
+    // The latest requested region and byte survive rapid stage and focus changes.
     auto area = [&](int x, int w) {
         return QMetaObject::invokeMethod(panel, "selectArea", Q_ARG(int, x), Q_ARG(int, 0),
                                          Q_ARG(int, w), Q_ARG(int, 1));
@@ -612,19 +767,37 @@ int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
         auto p = controller.point();
         return p["pinned"].toBool() && p["x"].toInt() == x && p["channel"].toInt() == channel
                 && p["byte"].toInt() == byte && p["gw"].toInt() == width
-                && channels->property("currentIndex").toInt() == channel
-                && bytes->property("currentIndex").toInt() == byte;
+                && controller.sampleCursor()["channel"].toInt() == channel
+                && controller.sampleCursor()["byte"].toInt() == byte;
     };
-    if (!area(1, 1) || !activate(channels, 1) || !panel->setProperty("stage", 2)
-        || !activate(bytes, 1) || !panel->setProperty("stage", 1) || !sample(1, 1, 1, 1))
+    if (!area(1, 1))
         return 80;
-    if (!activate(bytes, 0) || !activate(channels, 0)
-        || !QMetaObject::invokeMethod(panel, "move", Q_ARG(int, -1), Q_ARG(int, 0))
+    controller.refine(1, 0);
+    panel->setProperty("stage", 2);
+    controller.refine(1, 1);
+    panel->setProperty("stage", 1);
+    if (!sample(1, 1, 1, 1))
+        return 80;
+    controller.refine(1, 0);
+    controller.refine(0, 0);
+    if (!QMetaObject::invokeMethod(panel, "move", Q_ARG(int, -1), Q_ARG(int, 0))
         || !sample(0, 0, 0, 1))
         return 81;
-    if (!activate(channels, 1) || !activate(bytes, 1) || !area(0, 2) || !activate(channels, 0)
-        || !sample(0, 0, 1, 2))
+    if (!area(0, 2))
         return 82;
+    controller.refine(0, 1);
+    if (!sample(0, 0, 1, 2))
+        return 82;
+    pause();
+    if (!click(find(quick->contentItem(), "pngByte0"))
+        || !click(find(quick->contentItem(), "pngChannel1"))
+        || controller.point()["at"].toInt() != 3 || controller.point()["gw"].toInt() != 2)
+        return 155;
+    panel->setProperty("stage", 3);
+    pause();
+    if (!click(find(quick->contentItem(), "pngProducer4")) || controller.point()["at"].toInt() != 4
+        || controller.point()["byte"].toInt() != 1 || controller.point()["gw"].toInt() != 2)
+        return 156;
     if (!returnAcrossRuns(1, 0, 1, 1))
         return 71;
     auto packedSample = [&](int x, int y, int count) {
@@ -636,6 +809,20 @@ int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
                 && p["operation"].toString().contains(
                         count > 1 || p["length"].toInt() > 1 ? "shared" : "direct");
     };
+    if (!openPng("overlap.png"))
+        return 151;
+    panel = window.findChild<QObject *>("pngInspector");
+    controller.pin(8, 3);
+    if (!resolve() || !panel || !panel->setProperty("stage", 3))
+        return 152;
+    auto producers = controller.point()["pixelBytes"].toList();
+    if (producers.size() != 4 || producers[0].toMap()["token"] != producers[1].toMap()["token"]
+        || producers[0].toMap()["match"] != "Match length 258 · distance 1"
+        || producers[1].toMap()["symbol"] != "Length symbol 285 · distance symbol 0"
+        || producers[2].toMap()["token"] == producers[1].toMap()["token"]
+        || !pressItem("pngProducer519") || controller.point()["at"].toInt() != 519
+        || controller.point()["x"].toInt() != 8 || controller.point()["channel"].toInt() != 3)
+        return 153;
     if (!openPng("packed.png"))
         return 83;
     for (int x = 0; x < 3; ++x)

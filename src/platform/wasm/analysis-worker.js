@@ -31,7 +31,7 @@ function pngPart(module, id, request) {
     const bytes = module.HEAPU8.slice(png.ptr, png.ptr + count);
     png.ptr += count;
     png.left -= count;
-    postMessage({type:"batch", version:protocol, pngVersion:2, id, request, kind:png.left ? 6 : 7, bytes}, [bytes.buffer]);
+    postMessage({type:"batch", version:protocol, pngVersion:3, id, request, kind:png.left ? 6 : 7, bytes}, [bytes.buffer]);
 }
 let running = false;
 let pending = null;
@@ -132,7 +132,7 @@ onmessage = async ({ data }) => {
         try { page(module.file,data.id,data.offset); }
         catch (error) { sessionError(module, data.id, "read"); }
     }
-    if (generation && data.id === generation && data.pngVersion === 2 && typeof data.request === "string") {
+    if (generation && data.id === generation && data.pngVersion === 3 && typeof data.request === "string") {
         if (data.type === "pngCredit") pngPart(module,data.id,data.request);
         if (data.type === "png" && data.bytes instanceof Uint8Array && data.bytes.length<=128 && nextPacket<0) {
             png = null;
