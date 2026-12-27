@@ -38,7 +38,7 @@ are counted. The file cache holds up to 128 pages of 64 KiB each.
 | gzip | Magic, optional fields, per-member CRC32 and ISIZE. Concatenation is allowed. Other suffixes fail. |
 | ZIP / ZIP64 | Detect ordinary and fixed ZIP64 headers. Single disk, Store and DEFLATE, optional descriptors. Verify the selected file against its size and CRC32. |
 | TAR / pax | Detect ustar. Select TAR + gzip or TAR + bzip2 explicitly. Regular files and directories only. Plain TAR checks headers. Wrapped archives also check the outer stream. |
-| QOI | Detect the signature, inspect opcodes and view RGB or RGBA. No checksum. |
+| QOI | Trace RGB and RGBA pixels, cache history and packets. Compare a verified desktop encoding. No checksum. |
 | PNG | Detect static images, including indexed, packed and Adam7. Check chunk CRCs and zlib. APNG is unsupported. |
 | GIF | Detect GIF87a and GIF89a. Inspect composited RGBA frames, palettes, delay, interlace and disposal. No checksum. |
 | TIFF / BigTIFF | Detect either byte order. Inspect directories and selected pages with raw, PackBits, LZW or DEFLATE compression. Verified bytes cover DEFLATE bands only. There is no whole-image checksum. |
@@ -109,6 +109,96 @@ See [dependency setup](README_dependencies.md), [design](README_design.md)
 and [quality checks](test/quality.md). The Linux install expects the same
 Qt runtime, platform plugin and QML imports available at build time.
 Windows and macOS have unverified build presets.
+
+## Trace a QOI pixel
+
+Open [mixed.qoi](test/corpus/mixed.qoi) in **Detect format**. The first
+pixel is pinned at **Bitstream**. Choose any of the five steps, or play
+**This pixel** from left to right. Click the raster to change the pin,
+use the arrow keys to move it, or drag a region up to 64 × 64 pixels.
+A region uses its upper-left pixel for the explanation. The mouse wheel
+zooms, Shift-drag or right-drag pans, and the thumbnail recenters the view.
+Drag the divider to adjust the image share. Below 1000 pixels wide the
+panes stack and the visualization scrolls.
+
+| Pixel x on row 0 | File bytes, inclusive | Hex | What to look for |
+| --- | --- | --- | --- |
+| 0 | 14–18 | FF 0A 14 1E 28 | RGBA replaces initial opaque black with (10, 20, 30, 40) and writes slot 12. |
+| 1 | 19 | 76 | DIFF adds (+1, −1, 0), retaining alpha. |
+| 2 | 20–21 | A3 7A | LUMA adds (+2, +3, +5), producing (13, 22, 35, 40). |
+| 3–5 | 22 | C2 | RUN copies that color three times. |
+| 6 | 23 | 0C | INDEX reads slot 12 before updating the cache. |
+
+1. Click (6, 0) and choose **Reconstruction**. **Follow source** takes
+   you to (0, 0). The return button restores the original pixel and
+   step. In **Color cache**, switch between **Before** and **After**,
+   hover to read RGBA, or click a slot to inspect its origin without
+   moving the pin. **Go to source** follows that origin. R marks a read,
+   W a write and × a replacement. A dot marks a populated slot, including
+   stored transparent black. The source of a write is the last pixel
+   covered by that instruction.
+2. Select (4, 0). This is output 2 of 3 for byte 22. In **Bitstream**,
+   use + and − to zoom the packet strip. Select a bit to open **File view**.
+   QOI reads each byte from most to least significant, shown as file
+   bits 7 through 0. Click byte 22 or any of its bits to highlight the
+   whole run. The header and end marker have no pixel links. **Pixel**
+   playback visits each copy, while **Opcode** visits the RUN once.
+   Back, Step, Play/Pause, the slider and speed control use the chosen unit.
+3. At **Pixel**, choose combined color or a stored channel. The 5 × 5
+   neighborhood and bars follow the pin, and alpha displays in grayscale.
+   [sample.qoi](test/corpus/sample.qoi) shows RGB literals with inherited
+   alpha. Cache calculations always use all four channels, including
+   alpha that an RGB output drops.
+
+On desktop, **Compression** calls the public dacoexec QOI encoder and
+checks the new stream with its decoder. The candidate must preserve
+dimensions, stored channels, colorspace and every sample. The workspace
+mirrors the steps and resolves the same coordinate in the new stream.
+**Technical details** compares both file sizes and opcode counts and
+reports encoder time. **Decompression** restores the original from memory.
+The source file is never written. Browsers support decompression only.
+QOI has no checksum. Structural validity and agreement with the decoder
+cannot detect every alteration to the original.
+
+### QOI limits and measurements
+
+The worker retains up to 32 MiB of input on desktop or 16 MiB in a
+browser and up to 16 MiB of raster per run. It keeps at most one original
+and one active desktop candidate. Sparse checkpoints use up to one quarter
+of the remaining metadata allowance, capped at 4 MiB. Spacing starts at
+512 packets and grows to fit. Without checkpoints a seek replays from
+the header. The packet strip holds at most 25 packets. The shared raster
+uses 512 × 512 tiles, one request at a time, and up to 4,194,304 viewport
+samples. Overview sampling leaves pixel lookups at full resolution.
+Malformed streams and images beyond these limits retain the file view
+and available structural fields. No interactive trace is published for
+an incomplete raster.
+
+Linux x86-64, Intel Core i5-12450H, GCC release, Qt 6.11.0 offscreen
+software renderer. Pin latency runs from selecting the final pixel to
+the next frame after the reply. Forced replay queries the same pixel
+without a tile and with a 2 KiB metadata allowance, too small for a
+checkpoint. Times are medians of three processes. Peak RSS is the
+largest high-water mark including Qt and the worker.
+
+| QOI | Peak RSS (KiB) | Pin to frame (ms) | Forced replay (ms) |
+| --- | ---: | ---: | ---: |
+| 7 × 1 RGBA, mixed | 93544 | 23.48 | 0.16 |
+| 2048 × 1024 RGBA, opaque black runs | 178036 | 73.01 | 0.37 |
+| 2048 × 1024 RGBA, random literals | 234768 | 77.93 | 24.14 |
+
+To reproduce, build the desktop viewer with codecs and
+`-DDACOVIEWER_BUILD_BENCHMARKS=ON`, then run
+
+```sh
+python3 benchmarks/qoi.py out/qoi-bench
+export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
+for image in test/corpus/mixed.qoi out/qoi-bench/runs.qoi out/qoi-bench/random.qoi; do
+    for attempt in 1 2 3; do
+        out/build/expanded-release/dacoviewer --benchmark-qoi "$PWD/$image"
+    done
+done
+```
 
 ## Trace a static PNG
 

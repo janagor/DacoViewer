@@ -1471,6 +1471,98 @@ int exerciseViewer(dacoviewer::Controller &controller, QObject &window)
             return 114;
         pause();
     }
+    // QOI uses the same raster, stage buttons and timeline, with an independent trace.
+    quick->resize(1300, 820);
+    auto mixed = QUrl::fromLocalFile(directory.filePath("mixed.qoi"));
+    controller.open(mixed);
+    if (!resolve() || !untilRendered([&] { return find(quick->contentItem(), "qoiByte14"); }))
+        return 200;
+    panel = window.findChild<QObject *>("pngInspector");
+    raster = window.findChild<QQuickItem *>("pngRaster");
+    if (!panel || !raster || panel->property("stage").toInt() != 4
+        || !controller.imageInfo()["qoi"].toBool())
+        return 201;
+    auto qoiClick = [&](int x) {
+        auto z = panel->property("zoom").toDouble();
+        return gesture(raster,
+                       { panel->property("ox").toDouble() + (x + .5) * z,
+                         panel->property("oy").toDouble() + .5 * z })
+                && controller.point()["x"].toInt() == x;
+    };
+    if (!qoiClick(6) || controller.point()["read"].toInt() != 12 || !pressItem("pngStage2")
+        || !pressItem("qoiFollow") || controller.point()["x"].toInt() != 0
+        || !pressItem("pngStage3") || !pressItem("pngReturn")
+        || controller.point()["x"].toInt() != 6 || panel->property("stage").toInt() != 2)
+        return 202;
+    if (!pressItem("pngStage3") || !pressItem("qoiSlot12") || controller.point()["x"].toInt() != 6
+        || !pressItem("qoiSlotSource") || controller.point()["x"].toInt() != 0
+        || !pressItem("pngReturn") || !pressItem("qoiAfter") || !pressItem("qoiSlot12"))
+        return 203;
+    auto *slot = find(quick->contentItem(), "qoiSlotDetail");
+    if (!slot || !slot->property("text").toString().contains("(6, 0)"))
+        return 204;
+    if (!qoiClick(4) || !controller.point()["operation"].toString().contains("2 of 3")
+        || !pressItem("pngStage0") || !pressItem("qoiBit22_7")
+        || !window.property("showBytes").toBool()
+        || !untilRendered([&] { return find(quick->contentItem(), "pngFocusedBit"); }))
+        return 205;
+    if (!pressItem("pngFocusedBit") || window.property("showBytes").toBool()
+        || controller.point()["x"].toInt() != 3 || controller.point()["length"].toInt() != 3)
+        return 206;
+    auto mask = [&](int at) {
+        auto *model = controller.output();
+        auto cells = model->index(at / 8, 0).data(Qt::UserRole).toList();
+        return cells.value(at % 8).toMap()["mask"].toInt();
+    };
+    for (int at = 0; at < 28; ++at)
+        if (mask(at) != (at >= 12 && at < 24 ? 255 : 0))
+            return 207;
+    if (!pressItem("pngReturn") || controller.point()["x"].toInt() != 4 || !pressItem("qoiMarker")
+        || controller.point()["pinned"].toBool() || !controller.detail().contains("no pixel link")
+        || !pressItem("pngFileView") || !pressItem("pngReturn")
+        || controller.point()["x"].toInt() != 4)
+        return 208;
+    unit = panel->findChild<QObject *>("pngUnit");
+    auto changeUnit = [&](int i) {
+        return unit && unit->setProperty("currentIndex", i)
+                && QMetaObject::invokeMethod(unit, "activated", Q_ARG(int, i));
+    };
+    if (!changeUnit(1) || !pressItem("pngStep") || controller.point()["x"].toInt() != 5
+        || !pressItem("pngBack") || controller.point()["x"].toInt() != 4 || !changeUnit(2)
+        || !pressItem("pngStep") || controller.point()["x"].toInt() != 6 || !pressItem("pngBack")
+        || controller.point()["x"].toInt() != 3 || !changeUnit(0))
+        return 209;
+    if (!pressItem("pngStage4") || !pressItem("pngChannel3") || swatch(12) != QColor(40, 40, 40)
+        || !pressItem("pngCompression") || controller.imageInfo()["filter"].toInt() != 0
+        || !controller.imageInfo()["comparison"].toString().contains("Verified")
+        || controller.point()["x"].toInt() != 3 || panel->property("stage").toInt() != 0)
+        return 210;
+    quick->resize(700, 660);
+    for (int i = 0; i < 5; ++i) {
+        if (!pressItem("pngStage" + QString::number(i)) || !untilRendered([&] {
+                auto *visual = panel->findChild<QQuickItem *>("pngVisualization");
+                return visual && visual->height() > 100 && raster->height() > 40
+                        && visual->mapToScene({ }).y() > raster->mapToScene({ }).y()
+                        && panel->property("stage").toInt() == i && !quick->grabWindow().isNull();
+            }))
+            return 211;
+    }
+    auto scale = panel->property("zoom");
+    auto split = panel->property("split");
+    for (int i = 0; i < 7; ++i)
+        controller.pngRun(i % 2 ? 0 : -1);
+    if (!resolve() || !untilRendered([&] {
+            return panel->property("zoom") == scale && panel->property("split") == split;
+        })
+        || controller.point()["x"].toInt() != 3 || controller.imageInfo()["filter"].toInt() != -1)
+        return 212;
+    controller.pngRun(0);
+    controller.cancel();
+    controller.open(mixed);
+    quick->resize(1300, 820);
+    if (!resolve() || !controller.imageInfo()["qoi"].toBool()
+        || controller.point()["x"].toInt() != 0 || controller.imageInfo()["filter"].toInt() != -1)
+        return 213;
     for (auto format : { Format::Zip, Format::SevenZip, Format::Tar }) {
         auto wire = vectorBytes(format == Format::Zip                ? "two.zip"
                                         : format == Format::SevenZip ? "copy.7z"

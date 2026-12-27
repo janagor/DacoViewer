@@ -34,6 +34,9 @@ class Controller : public QObject
 public:
     Controller();
     Q_PROPERTY(QVariantMap png READ png NOTIFY changed)
+    Q_PROPERTY(QVariantMap imageInfo READ imageInfo NOTIFY changed)
+    QVariantMap imageInfo() const;
+    Q_INVOKABLE QVariantMap qoiLink(QString offset, int bit);
     Q_PROPERTY(QVariantMap point READ point NOTIFY pointChanged)
     Q_PROPERTY(QVariantMap sampleCursor READ sampleCursor NOTIFY cursorChanged)
     QVariantMap sampleCursor() const;
@@ -128,11 +131,16 @@ signals:
     void resolvingChanged();
     void hoverChanged();
     void pinned();
+    void rememberStage();
     void revealPixel(int x, int y);
     void scroll(int inputRow, int outputRow);
 
 private:
     void poll();
+    bool hasImage() const { return m_snapshot && (m_snapshot->png || m_snapshot->qoi); }
+    void qoiStructure(Offset at);
+    QVariantMap qoiDetails(const PngReply &r) const;
+    QString qoiStats() const;
     void submit();
     void requestTile();
     void remember();

@@ -274,6 +274,10 @@ Analysis analyze(Source &source, Format format, const Limits &limits, StopToken 
     if (result.status != Status::Cancelled && result.status != Status::Io
         && result.status != Status::Pending)
         summarize(source, result, limits, stop);
+    if (result.qoi && result.status != Status::Complete) {
+        result.qoi.reset();
+        result.qoiData.reset();
+    }
     if (!source.valid()) {
         // The size and every derived count belong to the invalidated file.
         // Leave no pageable extent or verified prefix in the replacement.

@@ -82,8 +82,11 @@ struct PngTile
     unsigned left = 0, top = 0, width = 0, height = 0, step = 1;
     Bytes data;
 };
+struct QoiStep;
 struct PngReply
 {
+    // The image worker shares the raster, neighborhood and selection envelope.
+    std::shared_ptr<QoiStep> qoi;
     Offset generation = 0, run = 0, request = 0;
     Pixel pixel;
     unsigned sample = 0, rgba = 0, shift = 0, padding = 0;

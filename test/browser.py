@@ -242,11 +242,50 @@ def await_preview(page, name):
                 if (p[i]===105 && p[i+1]===215 && p[i+2]===189) ++wave;
             }
             return [red,green,wave];
-        }""", [png, 710 if name == "split.png" else 25])
+        }""", [png, page.viewport_size["width"] * 3 // 4 - 185 if name == "sample.qoi" else 710 if name == "split.png" else 25])
         if (colors[2] > 170 if name == "sample.flac" else min(colors[:2]) > 5000):
             return
         page.wait_for_timeout(100)
     raise AssertionError((name, colors))
+
+
+def qoi_selection(page, corpus):
+    pick(page, "mixed.qoi", (corpus / "mixed.qoi").read_bytes())
+    page.wait_for_function("report.done && report.png")
+    page.wait_for_timeout(450)
+
+    def select(x, y, expected):
+        page.mouse.click(x, y, delay=60)
+        page.wait_for_function(f"report.png?.[24] === {expected}", timeout=5000)
+        page.wait_for_timeout(200)
+        return bytes(page.evaluate("report.png"))
+
+    last = select(1335, 424, 6)
+    assert struct.unpack_from("<5I", last, 24) == (6, 0, 0, 0, 10)
+    assert struct.pack("<QQ", 23*8, 24*8) in last
+    assert struct.pack("<IQ", 0x0a141e28, 0) in last
+    page.mouse.click(975, 147, delay=60)  # Color cache
+    page.wait_for_timeout(250)
+    first = select(58, 824, 0)  # Follow source
+    assert struct.pack("<QQ", 14*8, 19*8) in first
+    select(1325, 824, 6)  # Return to the pin
+    run = select(1140, 424, 4)
+    assert struct.pack("<QQ", 22*8, 23*8) in run
+    assert struct.pack("<QQQQ", 22, 23, 3, 6) in run
+    for stage in (1, 2, 4, 0):
+        page.mouse.click(143 + stage*275, 147, delay=50)
+        page.wait_for_timeout(150)
+    page.set_viewport_size({"width": 750, "height": 660})
+    page.wait_for_timeout(350)
+    page.mouse.click(520, 165, delay=50)
+    page.wait_for_timeout(250)
+    page.set_viewport_size({"width": 1400, "height": 920})
+    page.wait_for_timeout(350)
+    pick(page, "again.qoi", (corpus / "sample.qoi").read_bytes())
+    page.wait_for_function("report.done && report.png")
+    assert bytes(page.evaluate("report.png"))[24:32] == bytes(8)
+    await_preview(page, "sample.qoi")
+    print("QOI picker, INDEX source, return, shared RUN, stages and replacement passed")
 
 
 def png_selection(page, corpus):
@@ -585,6 +624,7 @@ def run(engine, url):
     replay_bounds(page)
     page.keyboard.press("Tab")
     png_selection(page, corpus_root)
+    qoi_selection(page, corpus_root)
     page.set_viewport_size({"width": 1200, "height": 800})
     generation = 0
 

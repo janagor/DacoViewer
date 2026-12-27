@@ -17,7 +17,7 @@ Row {
         onClicked: view.controller.refine(-1, view.cursor.byte)
     }
     Repeater {
-        model: view.controller.png.channels || []
+        model: view.controller.imageInfo.channels || []
         delegate: PngButton {
             required property int index
             required property string modelData
@@ -28,7 +28,7 @@ Row {
         }
     }
     Repeater {
-        model: view.byteSelector && view.controller.png.depth === 16 ? ["High", "Low"] : []
+        model: view.byteSelector && view.controller.imageInfo.depth === 16 ? ["High", "Low"] : []
         delegate: PngButton {
             required property int index
             required property string modelData

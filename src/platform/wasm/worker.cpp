@@ -204,7 +204,15 @@ std::optional<Reply> Worker::poll()
         PngReply result;
         protocol::pngReply(packet, result);
         auto &tile = result.tile;
+        auto invalidPacket = [](const QoiPacket &p) {
+            return p.op > QoiOp::RGBA || p.file.end <= p.file.begin || p.file.length() > 5
+                    || p.pixels.end <= p.pixels.begin || p.pixels.length() > 62
+                    || (p.op == QoiOp::Index && p.bytes[0] >= 64);
+        };
         if (!packet.done()
+            || (result.qoi
+                && (invalidPacket(result.qoi->packet) || result.qoi->write >= 64
+                    || std::ranges::any_of(result.qoi->neighbors, invalidPacket)))
             || (result.blockOnly()
                 && std::ranges::find(result.blocks, result.token.block, &Block::number)
                         == result.blocks.end())
@@ -227,6 +235,12 @@ std::optional<Reply> Worker::poll()
     case protocol::Type::Header:
         m_pending = std::make_shared<Analysis>();
         protocol::header(reader, *m_pending);
+        if (m_pending->qoi
+            && (m_pending->format != Format::Qoi || !m_pending->width || !m_pending->height
+                || m_pending->qoi->channels < 3 || m_pending->qoi->channels > 4
+                || m_pending->qoi->colorspace > 1 || !m_pending->qoi->packets
+                || m_pending->size < 23))
+            return failure();
         if (!reader.done() || m_pending->thumbWidth > 112 || m_pending->thumbHeight > 112
             || m_pending->thumbnail.size() != 4 * m_pending->thumbWidth * m_pending->thumbHeight
             || !bitCount(m_pending->size) || m_pending->verified > m_pending->delivered)

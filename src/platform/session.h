@@ -1,6 +1,6 @@
 #ifndef DACOVIEWER_SESSION_H
 #define DACOVIEWER_SESSION_H
-#include <dacoviewer/png.h>
+#include <dacoviewer/qoi.h>
 #include <memory>
 #include <variant>
 #ifndef __EMSCRIPTEN__
@@ -30,7 +30,7 @@ struct Job
     Offset replayGeneration = 0;
     bool compare = false;
     Bytes candidate{ };
-    int pngFilter = -2; // -1 reopens the original in-memory PNG.
+    int pngFilter = -2; // Image run: -1 restores the original, QOI uses 0 to encode.
 };
 struct PageReply
 {

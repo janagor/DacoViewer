@@ -1,6 +1,6 @@
 #ifndef DACOVIEWER_PROTOCOL_H
 #define DACOVIEWER_PROTOCOL_H
-#include <dacoviewer/png.h>
+#include <dacoviewer/qoi.h>
 #include <cstring>
 #include <type_traits>
 
@@ -95,6 +95,16 @@ void header(IO &io, Analysis &a)
         io(h->count);
         for (auto &value : h->frequency)
             io(value);
+    }
+    unsigned qoi = bool(a.qoi);
+    io(qoi);
+    if (qoi) {
+        if (!a.qoi)
+            a.qoi = std::make_shared<QoiSummary>();
+        auto &s = *a.qoi;
+        io(s.channels, s.colorspace, s.packets, s.runPixels);
+        for (auto &v : s.counts)
+            io(v);
     }
     unsigned png = bool(a.png);
     io(png);
@@ -194,6 +204,27 @@ void pngReply(IO &io, PngReply &r)
         io(field->begin);
         io.string(field->bits, 48);
         vector(field->fragments, 8, span);
+    }
+    unsigned qoi = bool(r.qoi);
+    io(qoi);
+    if (qoi) {
+        if (!r.qoi)
+            r.qoi = std::make_shared<QoiStep>();
+        auto &s = *r.qoi;
+        auto packet = [&](QoiPacket &v) {
+            io(v.op, v.number);
+            span(v.file);
+            span(v.pixels);
+            for (auto &b : v.bytes)
+                io(b);
+        };
+        packet(s.packet);
+        vector(s.neighbors, 25, packet);
+        for (auto &entry : s.before)
+            io(entry.rgba, entry.origin);
+        io(s.previous, s.current, s.write, s.replayFrom);
+        for (auto &delta : s.delta)
+            io(delta);
     }
     auto &t = r.tile;
     io(t.left, t.top, t.width, t.height, t.step);

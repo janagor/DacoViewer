@@ -1,5 +1,6 @@
 #include "inspect.h"
 #include "pngdata.h"
+#include "qoidata.h"
 #include <dacoexec/gif_decoder.hpp>
 #include <dacoexec/png_decoder.hpp>
 #include <dacoexec/qoi_decoder.hpp>
@@ -84,56 +85,36 @@ void qoiImage(Source &source, Inspection &s)
     auto &a = s.a;
     qoi::limits caps{ { }, s.limits.input, rasterLimit(s.limits) };
     auto header = qoi::inspect(s.bytes);
-    if (!s.check(header))
+    if (!s.check(header)) {
+        if (!s.bytes.empty())
+            s.field("Incomplete or invalid QOI header", 0, std::min<size_t>(14, s.bytes.size()));
+        a.description = "No checksum · QOI pixel replay unavailable";
         return;
+    }
     auto layout = header.value_if()->layout_;
     a.description = "No checksum · ";
     describe(a, layout);
     s.field("QOI header", 0, 14);
     s.field("Colorspace", 13, 1, s.number(13, 1));
-    size_t i = 14;
-    Offset out = 0;
-    constexpr const char *names[] = { "Index", "Diff", "Luma", "Run", "RGB", "RGBA" };
-    auto extent = header.value_if()->pixel_bytes_;
-    while (out < extent && i < s.bytes.size() && s.active()) {
-        auto code = s.number(i, 1);
-        unsigned type = unsigned(code >= 254 ? code - 250 : code >> 6);
-        unsigned len = type >= 4 ? type : type == 2 ? 2 : 1;
-        if (len > s.bytes.size() - i)
-            break;
-        auto next = out + image::channels(layout.order_) * (type == 3 ? 1 + code % 64 : 1);
-        if (next > extent)
-            break;
-        if (s.field(names[type], i, len, code, 0, Kind::Packet)) {
-            auto &n = a.nodes.back();
-            n.output = { out, next };
-            n.mapping = Mapping::Exact;
-        }
-        i += len;
-        out = next;
+    if (s.bytes.size() < a.size) {
+        a.description += " · Header only";
+        return a.fail(Status::Limit, "QOI input limit · packet and pixel mappings unavailable");
     }
-    if (out == extent && i < s.bytes.size()) {
-        if (s.bytes.size() - i < 8)
-            s.field("Partial end marker", i, s.bytes.size() - i);
-        else if (s.number(i, 8, true) != 1)
-            s.field("Invalid end marker", i, 8);
-        else {
-            s.field("End marker", i, 8);
-            if (i + 8 < s.bytes.size())
-                s.field("Trailing data", i + 8, s.bytes.size() - i - 8);
-        }
+    if (header.value_if()->pixel_bytes_ > caps.max_output_bytes_) {
+        a.fail(Status::Limit, "QOI raster limit");
+    } else {
+        qoi::decoder decoder;
+        if (!s.check(decoder.reset(caps)))
+            return;
+        raster(source, s, decoder);
+        a.verified = 0;
     }
-    if (!s.active())
-        return;
-    if (extent > caps.max_output_bytes_)
-        return a.fail(Status::Limit, "QOI raster limit");
-    qoi::decoder decoder;
-    if (!s.check(decoder.reset(caps)))
-        return;
-    raster(source, s, decoder);
-    a.verified = 0;
+    if (s.active())
+        traceQoi(s, image::channels(layout.order_));
     if (a.status == Status::Complete)
-        preview(a, layout, a.preview);
+        preview(a, layout, a.qoiData->raster);
+    else
+        a.description += " · Incomplete QOI · pixel replay unavailable";
 }
 void pngImage(Source &source, Inspection &s, size_t previewCap)
 {
@@ -492,7 +473,12 @@ void inspectImage(Source &source, Analysis &a, const Limits &limits, StopToken s
     if (a.format != Format::Gif)
         budget.preview = size_t(rasterLimit(limits));
     Inspection s{ a, budget, stop };
-    if (!s.load(source))
+    if (a.format == Format::Qoi && source.size() > std::min<Offset>(limits.input, 32u << 20)
+        && limits.input >= 14) {
+        s.bytes.resize(14);
+        if (auto status = readExact(source, 0, s.bytes, stop); status != Status::Complete)
+            return a.fail(status, "QOI header read incomplete");
+    } else if (!s.load(source))
         return;
     switch (a.format) {
     case Format::Png:
@@ -503,6 +489,11 @@ void inspectImage(Source &source, Analysis &a, const Limits &limits, StopToken s
         break;
     case Format::Qoi:
         qoiImage(source, s);
+        if (a.qoiData) {
+            auto &pixels = a.qoiData->raster;
+            a.preview.assign(pixels.data(),
+                             pixels.data() + std::min(pixels.size(), limits.preview));
+        }
         break;
     default:
         tiffImage(s);

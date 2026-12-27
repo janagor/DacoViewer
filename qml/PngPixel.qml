@@ -7,10 +7,10 @@ Item {
     id: view
     objectName: "pngPixel"
     required property Session controller
-    readonly property bool encoding: controller.png.filter >= 0
+    readonly property bool encoding: controller.imageInfo.filter >= 0
     required property real phase
     readonly property var p: controller.point
-    readonly property var info: controller.png
+    readonly property var info: controller.imageInfo
     readonly property int size: Math.max(info.depth === 16 ? (p.combined ? 88 : 60) : (p.combined ? 66 : 47), Math.min(94, Math.floor((height - 50 - 25 * (p.values?.length || 0)) / 5)))
     readonly property string channel: info.channels?.[p.channel] || ""
     readonly property bool primary: !p.combined && ["R", "G", "B"].includes(channel)

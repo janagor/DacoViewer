@@ -219,7 +219,7 @@ void Controller::poll()
             m_path = QUrl();
 #endif
         if (m_pendingFilter) {
-            if (*m_pendingFilter >= 0 && !snapshot->png) {
+            if (*m_pendingFilter >= 0 && !snapshot->png && !snapshot->qoi) {
                 // A failed candidate has no usable stream. Rebind the worker
                 // to the retained original and keep the diagnostic visible.
                 auto reason = QString::fromStdString(snapshot->diagnostic);
@@ -236,19 +236,23 @@ void Controller::poll()
         m_selected = nullptr;
         m_alternatives.clear();
         m_snapshot = snapshot;
-        if (snapshot->png) {
-            if (!m_query.generation)
+        if (hasImage()) {
+            if (!m_query.generation) {
                 m_query.generation = m_generation;
+                if (snapshot->qoi)
+                    m_pinned = m_selectionPending = true;
+            }
             m_query.run = m_generation;
             if (m_filter < 0)
-                m_originalStats = QString("Original PNG %1 B · IDAT bodies %2 B")
-                                          .arg(snapshot->size)
-                                          .arg(snapshot->png->zlib);
+                m_originalStats = snapshot->qoi ? qoiStats()
+                                                : QString("Original PNG %1 B · IDAT bodies %2 B")
+                                                          .arg(snapshot->size)
+                                                          .arg(snapshot->png->zlib);
         } else
             resetPoint();
         m_busy = false;
         buildIndex();
-        if (snapshot->png)
+        if (hasImage())
             submit();
         // A replacement may omit a record or fail before reaching it. Keep
         // the request in the summary even if the tree cannot restore it.
@@ -297,6 +301,17 @@ void Controller::hit(bool decoded, int row, int column, int bit)
     if (row < 0 || row >= model.rowCount() || column < 0 || column >= 8 || bit > 7)
         return;
     auto at = model.offset(row, column);
+    if (m_snapshot && m_snapshot->qoi) {
+        if (m_busy || at >= (decoded ? m_snapshot->preview.size() : m_snapshot->size))
+            return;
+        if (decoded)
+            navigate(Locate::Raster, at);
+        else if (at < 14 || at >= m_snapshot->size - 8)
+            qoiStructure(at);
+        else
+            navigate(Locate::FileBit, at * 8 + unsigned(std::max(bit, 0)));
+        return;
+    }
     if (decoded && m_snapshot && m_snapshot->png) {
         locate(int(Locate::Raster), int(at));
         return;
@@ -347,6 +362,15 @@ void Controller::choose(QString id)
                                                                      : nullptr;
     if (!m_alternatives.contains(id))
         m_alternatives.clear();
+    if (m_snapshot && m_snapshot->qoi && node) {
+        if (m_busy)
+            return;
+        if (node->kind == Kind::Packet) {
+            navigate(Locate::FileBit, node->bits.begin);
+            return;
+        }
+        qoiStructure(node->bits.begin / 8);
+    }
     if (m_snapshot && m_snapshot->png && node) {
         emit pinned();
         if (node->kind == Kind::Packet)
@@ -489,6 +513,10 @@ QString Controller::summary() const
                         .arg(state)
                         .arg(a.delivered)
                         .arg(a.verified);
+    if (a.qoi)
+        text = QString("QOI   ·   %1 bytes   ·   Structurally valid   ·   %2 raster bytes")
+                       .arg(a.size)
+                       .arg(a.delivered);
     if (!a.description.empty())
         text += "   ·   " + QString::fromStdString(a.description);
     if (a.members && a.format <= Format::Gzip)
@@ -497,7 +525,7 @@ QString Controller::summary() const
         text.prepend("Generated ");
     if (m_experiment)
         text.prepend("New encoding · ");
-    if (a.blocks)
+    if (a.blocks && !a.qoi)
         text += QString(a.format == Format::Png ? "   ·   %1 chunks" : "   ·   %1 blocks")
                         .arg(a.blocks);
     if (a.preview.size() < a.delivered)

@@ -16,10 +16,12 @@ int main(int argc, char **argv)
     if (!session)
         return 2;
 #ifdef DACOVIEWER_PNG_BENCHMARK
-    if (argc == 3 && app.arguments().at(1) == "--benchmark-png") {
-        extern int benchmarkPng(dacoviewer::Controller &, QQuickWindow &, const QString &);
-        return benchmarkPng(*session, *qobject_cast<QQuickWindow *>(engine.rootObjects().first()),
-                            app.arguments().at(2));
+    if (argc == 3
+        && (app.arguments().at(1) == "--benchmark-png"
+            || app.arguments().at(1) == "--benchmark-qoi")) {
+        extern int benchmarkImage(dacoviewer::Controller &, QQuickWindow &, const QString &);
+        return benchmarkImage(*session, *qobject_cast<QQuickWindow *>(engine.rootObjects().first()),
+                              app.arguments().at(2));
     }
 #endif
 #ifdef DACOVIEWER_TEST_GUI

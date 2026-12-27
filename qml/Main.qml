@@ -116,7 +116,7 @@ ApplicationWindow {
         id: session
         objectName: "session"
         onChanged: {
-            if (!png.width)
+            if (!imageInfo.width)
                 root.showBytes = false;
             if (!packetCount)
                 playback.stop();
@@ -192,7 +192,7 @@ ApplicationWindow {
                 onToggled: session.large(checked, format.currentIndex)
             }
             Button {
-                visible: !!session.png.width
+                visible: !!session.imageInfo.width
                 objectName: "pngFileView"
                 enabled: !session.busy
                 text: root.showBytes ? "Pixels" : "File view"
@@ -200,7 +200,7 @@ ApplicationWindow {
             }
             Button {
                 text: "Compare"
-                visible: !session.browser && !session.png.width
+                visible: !session.browser && !session.imageInfo.width
                 enabled: session.canCompare || session.experiments.length > 0
                 onClicked: compareDialog.open()
             }
@@ -265,7 +265,10 @@ ApplicationWindow {
                     }
                     TapHandler {
                         enabled: !pane.binary
-                        onTapped: session.hit(pane.decoded, line.index, cell.index)
+                        onTapped: {
+                            session.hit(pane.decoded, line.index, cell.index);
+                            root.returnFromBit = !!session.imageInfo.qoi && session.selectionPending;
+                        }
                     }
                     Row {
                         anchors.centerIn: parent
@@ -283,7 +286,7 @@ ApplicationWindow {
                                 TapHandler {
                                     onTapped: {
                                         session.hit(pane.decoded, line.index, cell.index, 7 - digit.index);
-                                        root.returnFromBit = !!session.png.width && session.resolving;
+                                        root.returnFromBit = !!session.imageInfo.width && session.resolving;
                                     }
                                 }
                             }
@@ -302,8 +305,8 @@ ApplicationWindow {
     }
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: session.png.width && !root.showBytes ? 12 : 20
-        spacing: session.png.width && !root.showBytes ? 4 : 12
+        anchors.margins: session.imageInfo.width && !root.showBytes ? 12 : 20
+        spacing: session.imageInfo.width && !root.showBytes ? 4 : 12
         Flickable {
             id: tuning
             Layout.fillWidth: true
@@ -405,14 +408,14 @@ ApplicationWindow {
             }
         }
         Loader {
-            active: !!session.png.width
+            active: !!session.imageInfo.width
             visible: active && !root.showBytes
             Layout.fillHeight: true
             Layout.fillWidth: true
             sourceComponent: PngInspector {
                 controller: session
                 onOpenFile: (offset, groupIndex) => {
-                    const location = session.pngLink(offset, groupIndex);
+                    const location = session.imageInfo.qoi ? session.qoiLink(offset, groupIndex) : session.pngLink(offset, groupIndex);
                     if (location.row === undefined)
                         return;
                     root.showBytes = true;
@@ -432,7 +435,7 @@ ApplicationWindow {
         Flickable {
             id: fileView
             objectName: "fileView"
-            visible: !!session.name && (!session.png.width || root.showBytes)
+            visible: !!session.name && (!session.imageInfo.width || root.showBytes)
             Layout.fillWidth: true
             Layout.fillHeight: true
             contentWidth: Math.max(width, 1130)

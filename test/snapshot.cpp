@@ -1,4 +1,4 @@
-#include <dacoviewer/png.h>
+#include <dacoviewer/qoi.h>
 #include <charconv>
 #include "vectors.h"
 #include "sparse.h"
@@ -48,6 +48,22 @@ constexpr Fixture corpus[] = {
 } // namespace
 int main()
 {
+    Memory mixed(vectorBytes("mixed.qoi"));
+    auto image = analyze(mixed);
+    if (!image.qoiData || image.qoi->packets != 5 || image.qoi->runPixels != 3)
+        return 9;
+    PngQuery pixel;
+    pixel.pixel.x = 6;
+    auto last = explainQoi(*image.qoiData, pixel);
+    if (!last.qoi || last.qoi->before[12] != QoiSlot{ 0x0a141e28, 0 }
+        || last.qoi->packet.file != Range{ 23, 24 })
+        return 10;
+    pixel.locate = Locate::FileBit;
+    pixel.at = 22 * 8 + 7;
+    auto run = explainQoi(*image.qoiData, pixel);
+    if (!run.qoi || run.qoi->packet.pixels != Range{ 3, 6 } || run.rgba != 0x0d162328)
+        return 11;
+    std::cout << "mixed.qoi INDEX 12 from (0,0), RUN [3,6) @ 22\n";
     Memory worked(vectorBytes("worked.png"));
     auto png = analyze(worked);
     if (!png.pngData)

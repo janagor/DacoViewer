@@ -43,7 +43,11 @@ void summarize(Source &source, Analysis &a, const Limits &limits, StopToken stop
             return a.fail(Status::Io, "Statistics read failed");
         stats.wire.add(std::span(data).first(read.count));
     }
-    if (a.format != Format::Drl) {
+    if (a.qoi) {
+        // The complete scan counts packets even after tree retention stops.
+        stats.framing = 8 * (14 + 8);
+        stats.packet = total * 8 - stats.framing;
+    } else if (a.format != Format::Drl) {
         Offset last = 0;
         for (const auto &n : a.nodes) {
             // Sequence numbers identify proven DEFLATE events (including

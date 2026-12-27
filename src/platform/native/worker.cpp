@@ -1,6 +1,7 @@
 #include "worker.h"
 #ifdef DACOVIEWER_CODEC
 #  include "../../codecs/pngdata.h"
+#  include "../../codecs/qoidata.h"
 #endif
 #include <utility>
 #include <algorithm>
@@ -112,6 +113,7 @@ void Worker::run(std::stop_token shutdown)
     std::unique_ptr<Source> source;
     Offset generation = 0;
     std::shared_ptr<PngData> original, active;
+    std::shared_ptr<QoiData> originalQoi, activeQoi;
     [[maybe_unused]] Offset sourceId = 0;
     while (!shutdown.stop_requested()) {
         std::unique_lock lock(m_mutex);
@@ -124,6 +126,8 @@ void Worker::run(std::stop_token shutdown)
             source.reset();
             original.reset();
             active.reset();
+            originalQoi.reset();
+            activeQoi.reset();
             generation = 0;
             continue;
         }
@@ -140,7 +144,9 @@ void Worker::run(std::stop_token shutdown)
         try {
             if (query) {
 #ifdef DACOVIEWER_CODEC
-                if (active && query->generation == sourceId && query->run == generation) {
+                if (activeQoi && query->generation == sourceId && query->run == generation) {
+                    publish(explainQoi(*activeQoi, *query, pngStop), pngStop);
+                } else if (active && query->generation == sourceId && query->run == generation) {
                     auto reply = explainPng(*active, *query, pngStop);
                     if (original && active != original && reply.error.empty() && !reply.isMarker
                         && query->locate != Locate::Hover && !pngStop.stop_requested()) {
@@ -161,7 +167,21 @@ void Worker::run(std::stop_token shutdown)
             }
             if (job) {
 #ifdef DACOVIEWER_CODEC
-                if (job->pngFilter >= -1 && original) {
+                if (job->pngFilter >= -1 && originalQoi && job->format == Format::Qoi) {
+                    generation = job->generation;
+                    activeQoi.reset();
+                    source.reset();
+                    if (job->pngFilter >= 0) {
+                        Bytes file;
+                        auto candidate =
+                                encodeQoi(*originalQoi, job->limits, stop, generation, file);
+                        activeQoi = std::move(candidate.qoiData);
+                        source = std::make_unique<Memory>(std::move(file));
+                        transfer(std::move(candidate), stop);
+                        continue;
+                    }
+                    source = std::make_unique<Memory>(originalQoi->wire);
+                } else if (job->pngFilter >= -1 && original) {
                     generation = job->generation;
                     active.reset();
                     source.reset();
@@ -180,6 +200,8 @@ void Worker::run(std::stop_token shutdown)
                     sourceId = job->generation;
                     original.reset();
                     active.reset();
+                    originalQoi.reset();
+                    activeQoi.reset();
                 }
 #endif
                 if (job->replayGeneration
@@ -232,6 +254,9 @@ void Worker::run(std::stop_token shutdown)
             if (job) {
                 auto analysis = analyze(*source, job->format, job->limits, stop, generation);
                 active = std::move(analysis.pngData);
+                activeQoi = std::move(analysis.qoiData);
+                if (activeQoi)
+                    originalQoi = activeQoi;
                 // A failed or interrupted restore leaves the previous original usable.
                 if (active)
                     original = active;

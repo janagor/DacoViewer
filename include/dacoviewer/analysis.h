@@ -87,6 +87,8 @@ struct Node
     std::string text{ };
 };
 
+struct QoiData;
+struct QoiSummary;
 struct PngData;
 struct PngSummary;
 struct PngTrace;
@@ -116,8 +118,10 @@ struct Analysis
     unsigned width = 0, height = 0, thumbWidth = 0, thumbHeight = 0;
     Bytes thumbnail;
     std::shared_ptr<PngSummary> png;
+    std::shared_ptr<QoiSummary> qoi;
     // Private to the analyzing worker. Never sent to a GUI snapshot.
     std::shared_ptr<PngData> pngData;
+    std::shared_ptr<QoiData> qoiData;
     double encodingMs = 0;
     std::optional<Offset> errorBit;
     std::deque<Node> nodes;

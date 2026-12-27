@@ -1,4 +1,4 @@
-#include <dacoviewer/png.h>
+#include <dacoviewer/qoi.h>
 #include <cstdlib>
 
 using namespace dacoviewer;
@@ -34,6 +34,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *input, size_t size)
     limits.dictionary = 4096;
     if ((input[0] & 31) < 16)
         format = Format(unsigned(Format::Zip) + (input[0] & 31));
+#  elif defined(FUZZ_qoi)
+    format = Format::Qoi;
 #  elif defined(FUZZ_png)
     format = Format::Png;
 #  elif defined(FUZZ_decoder)
@@ -44,7 +46,23 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *input, size_t size)
     format = Format::Gzip;
 #  endif
     auto result = analyze(source, format, limits);
-#  if defined(FUZZ_png)
+#  if defined(FUZZ_qoi)
+    if (result.qoiData) {
+        PngQuery q;
+        q.pixel = { result.width - 1, result.height - 1, result.qoi->channels - 1 };
+        q.width = q.height = 1;
+        auto last = explainQoi(*result.qoiData, q);
+        if (!last.qoi || last.qoi->packet.file.end != size - 8
+            || last.qoi->packet.pixels.end != Offset(result.width) * result.height)
+            std::abort();
+        q.locate = Locate::FileBit;
+        q.at = (size - 8) * 8 - 1;
+        auto back = explainQoi(*result.qoiData, q);
+        if (!back.qoi || last.qoi->before != back.qoi->before
+            || last.qoi->packet != back.qoi->packet)
+            std::abort();
+    }
+#  elif defined(FUZZ_png)
     if (result.pngData) {
         PngQuery q;
         q.pixel = { result.width - 1, result.height - 1, result.png->channels - 1,

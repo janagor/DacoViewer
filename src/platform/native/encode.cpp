@@ -80,7 +80,54 @@ Candidate encode(Source &source, Format format, size_t block, std::stop_token st
 #ifdef DACOVIEWER_CODEC
 #  include "../../codecs/pngdata.h"
 #  include <dacoexec/png.hpp>
+#  include "../../codecs/qoidata.h"
+#  include <dacoexec/qoi.hpp>
 namespace dacoviewer {
+Analysis encodeQoi(const QoiData &data, const Limits &limits, StopToken stop, Offset generation,
+                   Bytes &file)
+{
+    using namespace dacoexec;
+    file.clear();
+    auto failure = [&](Status status, const char *why) {
+        file.clear();
+        Analysis result;
+        result.format = Format::Qoi;
+        result.generation = generation;
+        result.fail(status, why);
+        return result;
+    };
+    qoi::encode_options options;
+    options.colorspace_ = qoi::colorspace(data.summary.colorspace);
+    options.limits_.max_input_bytes_ = limits.output;
+    options.limits_.max_output_bytes_ = std::min<Offset>(limits.input, 32u << 20);
+    auto sink = [&](std::span<const Byte> bytes) {
+        if (bytes.size() > options.limits_.max_output_bytes_ - file.size())
+            return write_result{ 0, true };
+        file.insert(file.end(), bytes.begin(), bytes.end());
+        return write_result{ bytes.size(), false };
+    };
+    auto order = data.summary.channels == 3 ? image::order::rgb : image::order::rgba;
+    image::view view{ { data.width, data.height, order }, data.raster, { } };
+    auto start = std::chrono::steady_clock::now();
+    auto run = qoi::encode(view, sink, options, stop);
+    auto elapsed = std::chrono::steady_clock::now() - start;
+    if (stop.stop_requested())
+        return failure(Status::Cancelled, "Cancelled");
+    if (!run.has_value() || run.value_if()->status_ != encode_status::complete)
+        return failure(Status::Limit, "QOI encoder failed or exceeded its budget");
+    Memory check(std::move(file));
+    auto candidate = analyze(check, Format::Qoi, limits, stop, generation);
+    if (stop.stop_requested())
+        return failure(Status::Cancelled, "Cancelled");
+    if (candidate.status != Status::Complete || !candidate.qoiData || candidate.width != data.width
+        || candidate.height != data.height || candidate.qoi->channels != data.summary.channels
+        || candidate.qoi->colorspace != data.summary.colorspace
+        || candidate.qoiData->raster != data.raster)
+        return failure(Status::Internal, "QOI round trip failed · candidate discarded");
+    candidate.encodingMs = std::chrono::duration<double, std::milli>(elapsed).count();
+    file = candidate.qoiData->wire;
+    return candidate;
+}
 Analysis encodePng(const PngData &d, unsigned filter, const Limits &limits, StopToken stop,
                    Offset generation, Bytes &file, double &milliseconds)
 {

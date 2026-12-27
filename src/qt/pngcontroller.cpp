@@ -103,6 +103,34 @@ QVariantList bitGroups(const PngReply &r)
     structure("Padding", r.paddingBits);
     return groups;
 }
+void neighborhood(QVariantMap &m, const QStringList &c, unsigned width, unsigned height,
+                  const PngReply &r)
+{
+    auto v = r.pixel;
+    QVariantList grid, values;
+    for (int i = 0; i < 25; ++i) {
+        int x = int(v.x) + i % 5 - 2, y = int(v.y) + i / 5 - 2;
+        auto cell = r.neighborhood[size_t(i)];
+        QStringList samplesText;
+        for (unsigned j = 0; j < unsigned(c.size()); ++j)
+            samplesText << c.value(int(j)) + " " + QString::number(cell.channels[j]);
+        grid.append(
+                QVariantMap{ { "stored", samplesText.join("\n") },
+                             { "x", x },
+                             { "y", y },
+                             { "valid", unsigned(x) < width && unsigned(y) < height },
+                             { "value", cell.sample },
+                             { "color", "#" + hex(cell.rgba & 255) + hex(cell.rgba >> 8, 6) } });
+    }
+    QStringList stored;
+    for (unsigned i = 0; i < unsigned(c.size()); ++i) {
+        values.append(r.channels[i]);
+        stored << c.value(int(i)) + " " + QString::number(r.channels[i]);
+    }
+    m["stored"] = stored.join("   ");
+    m["grid"] = grid;
+    m["values"] = values;
+}
 QVariantMap pointDetails(const PngSummary &s, unsigned width, unsigned height, const PngReply &r,
                          bool combined, bool encoding)
 {
@@ -188,27 +216,7 @@ QVariantMap pointDetails(const PngSummary &s, unsigned width, unsigned height, c
                                       .arg(r.filter)
                                       .arg(r.marker);
     } else {
-        QVariantList grid, values;
-        for (int i = 0; i < 25; ++i) {
-            int x = int(v.x) + i % 5 - 2, y = int(v.y) + i / 5 - 2;
-            auto cell = r.neighborhood[size_t(i)];
-            QStringList samplesText;
-            for (unsigned j = 0; j < s.channels; ++j)
-                samplesText << c.value(int(j)) + " " + QString::number(cell.channels[j]);
-            grid.append(QVariantMap{
-                    { "stored", samplesText.join("\n") },
-                    { "x", x },
-                    { "y", y },
-                    { "valid", unsigned(x) < width && unsigned(y) < height },
-                    { "value", cell.sample },
-                    { "color", "#" + hex(cell.rgba & 255) + hex(cell.rgba >> 8, 6) } });
-        }
-        QStringList stored;
-        for (unsigned i = 0; i < s.channels; ++i) {
-            values.append(r.channels[i]);
-            stored << c.value(int(i)) + " " + QString::number(r.channels[i]);
-        }
-        m["stored"] = stored.join("   ");
+        neighborhood(m, c, width, height, r);
         QVariantList bytes;
         unsigned index = 0;
         const auto channelBytes = s.depth == 16 ? 2u : 1u;
@@ -252,8 +260,6 @@ QVariantMap pointDetails(const PngSummary &s, unsigned width, unsigned height, c
         }
         m["pixelBytes"] = bytes;
         m["activeByte"] = label(v.channel, v.byte);
-        m["grid"] = grid;
-        m["values"] = values;
         m["sample"] = r.sample;
         m["sequence"] = double(r.sequence);
         m["left"] = r.left;
@@ -531,7 +537,7 @@ void Controller::resetPoint()
 }
 void Controller::submit()
 {
-    if (!m_snapshot || !m_snapshot->png || m_busy)
+    if (!hasImage() || m_busy)
         return;
     m_hoverId = 0;
     if (!m_hoverText.isEmpty()) {
@@ -573,8 +579,10 @@ QVariantMap Controller::breadcrumb() const
 }
 void Controller::remember()
 {
-    if (!m_breadcrumb && m_pinned && m_query.locate == Locate::Pixel)
+    if (!m_breadcrumb && m_pinned && m_query.locate == Locate::Pixel) {
         m_breadcrumb = m_query;
+        emit rememberStage();
+    }
 }
 void Controller::followPixel(int x, int y)
 {
@@ -598,10 +606,12 @@ void Controller::pin(int x, int y, int channel, int byte, int width, int height)
 void Controller::selectPixel(int x, int y, int channel, int byte, int width, int height,
                              bool refining)
 {
-    if (!m_snapshot || !m_snapshot->png || unsigned(x) >= m_snapshot->width
+    if (!hasImage() || m_busy || unsigned(x) >= m_snapshot->width
         || unsigned(y) >= m_snapshot->height
-        || (channel != -1 && unsigned(channel) >= m_snapshot->png->channels)
-        || unsigned(byte) > unsigned(m_snapshot->png->depth == 16))
+        || (channel != -1
+            && unsigned(channel)
+                    >= (m_snapshot->qoi ? m_snapshot->qoi->channels : m_snapshot->png->channels))
+        || unsigned(byte) > unsigned(m_snapshot->png && m_snapshot->png->depth == 16))
         return;
     if (!refining) {
         m_breadcrumb.reset();
@@ -621,7 +631,7 @@ void Controller::selectPixel(int x, int y, int channel, int byte, int width, int
 }
 void Controller::hover(int x, int y)
 {
-    if (!m_snapshot || !m_snapshot->png || unsigned(x) >= m_snapshot->width
+    if (!hasImage() || m_busy || unsigned(x) >= m_snapshot->width
         || unsigned(y) >= m_snapshot->height) {
         m_hoverId = 0;
         m_hoverText.clear();
@@ -639,8 +649,8 @@ void Controller::hover(int x, int y)
 }
 void Controller::viewport(int left, int top, int width, int height, int step)
 {
-    if (!m_snapshot || !m_snapshot->png || left < 0 || top < 0 || width <= 0 || height <= 0
-        || step <= 0 || step > (1 << 20) || unsigned(left) >= m_snapshot->width
+    if (!hasImage() || left < 0 || top < 0 || width <= 0 || height <= 0 || step <= 0
+        || step > (1 << 20) || unsigned(left) >= m_snapshot->width
         || unsigned(top) >= m_snapshot->height)
         return;
     auto old = m_query;
@@ -661,13 +671,18 @@ void Controller::viewport(int left, int top, int width, int height, int step)
 }
 void Controller::locate(int by, int at)
 {
-    if (!m_snapshot || !m_snapshot->png || by < 1 || by > int(Locate::Sequence) || at < 0)
+    if (!hasImage() || m_busy || by < 1 || by > int(Locate::Sequence) || at < 0)
         return;
     navigate(Locate(by), unsigned(at));
 }
 void Controller::navigate(Locate by, Offset at)
 {
-    remember();
+    // Scrubbing and picking another opcode create a new pin. A file jump
+    // can return to the exact output within a shared RUN.
+    if (m_snapshot->qoi && (by == Locate::Token || by == Locate::Sequence))
+        m_breadcrumb.reset();
+    else
+        remember();
     m_pngScope.clear();
     emit pinned();
     m_pinned = true;
@@ -708,7 +723,7 @@ void Controller::unpin()
 }
 void Controller::pngRun(int filter)
 {
-    if (browser() || !m_snapshot || !m_snapshot->png || filter < -1 || filter > 4
+    if (browser() || !hasImage() || filter < -1 || filter > (m_snapshot->qoi ? 0 : 4)
         || m_pendingFilter == filter || (!m_pendingFilter && filter < 0 && m_filter < 0))
         return;
 
@@ -718,7 +733,9 @@ void Controller::pngRun(int filter)
     m_pendingFilter = filter;
     m_pngFailure.clear();
     m_busy = true;
-    m_message = filter < 0 ? "Restoring original PNG…" : "Encoding and verifying PNG…";
+    auto format = m_snapshot->qoi ? "QOI" : "PNG";
+    m_message = QString(filter < 0 ? "Restoring original %1…" : "Encoding and verifying %1…")
+                        .arg(format);
     emit changed();
     auto origin = m_breadcrumb;
     bool pinnedBefore = m_pinned && m_query.locate == Locate::Pixel;
@@ -745,17 +762,16 @@ void Controller::pngRun(int filter)
     m_query.run = m_generation;
     m_pinned = m_selectionPending = m_preservePan = pinnedBefore;
     emit cursorChanged();
-    Job job{ m_generation, { }, Format::Png, m_limits };
+    Job job{ m_generation, { }, m_snapshot->format, m_limits };
     job.pngFilter = filter;
     m_worker.open(std::move(job));
 }
 void Controller::acceptPng(PngReply reply)
 {
-    if (!m_snapshot || !m_snapshot->png || reply.generation != m_query.generation
-        || reply.run != m_generation)
+    if (!hasImage() || reply.generation != m_query.generation || reply.run != m_generation)
         return;
     if (m_hoverId && reply.request == m_hoverId) {
-        auto names = channels(*m_snapshot->png);
+        auto names = imageInfo()["channels"].toStringList();
         QStringList values;
         for (int i = 0; i < names.size(); ++i)
             if (m_query.combined || i == m_query.channel())
@@ -764,7 +780,7 @@ void Controller::acceptPng(PngReply reply)
                               .arg(reply.pixel.x)
                               .arg(reply.pixel.y)
                               .arg(values.join("  "), hex(reply.rgba, 8));
-        if (!m_query.combined)
+        if (!m_query.combined && m_snapshot->png)
             m_hoverText += QString(" · residual %1").arg(reply.residual);
         emit hoverChanged();
         return;
@@ -780,7 +796,7 @@ void Controller::acceptPng(PngReply reply)
             || tile.data.size() != tile.width * tile.height * stride || tile.step != m_query.step
             || tile.left != m_query.left + m_tileX * tile.step
             || tile.top != m_query.top + m_tileY * tile.step) {
-            reply.error = "Incomplete PNG viewport";
+            reply.error = "Incomplete image viewport";
         } else {
             if (m_viewport.isEmpty())
                 m_viewport.resize(m_query.width * m_query.height * stride);
@@ -808,6 +824,8 @@ void Controller::acceptPng(PngReply reply)
     m_displayedSample.reset();
     m_reply = std::move(reply);
     auto &r = m_reply;
+    if (m_snapshot->qoi && !r.qoi && r.error.empty())
+        r.error = "Missing QOI packet";
     if (!r.error.empty()) {
         m_query.locate = Locate::Pixel;
         m_selected = nullptr;
@@ -824,16 +842,22 @@ void Controller::acceptPng(PngReply reply)
         emit resolvingChanged();
         return;
     }
-    if (m_query.locate != Locate::Pixel && m_query.locate != Locate::Sequence && !r.isMarker
-        && !r.blockOnly())
+    if ((m_snapshot->png || m_query.locate == Locate::Raster) && m_query.locate != Locate::Pixel
+        && m_query.locate != Locate::Sequence && !r.isMarker && !r.blockOnly())
         m_query.combined = false;
     m_query.pixel = r.pixel;
     m_query.locate = r.blockOnly() ? Locate::Block : r.isMarker ? Locate::Filtered : Locate::Pixel;
     m_query.at = r.blockOnly() ? r.token.block : r.filtered;
     if (m_pinned && m_query.locate == Locate::Pixel)
         m_displayedSample = m_query;
-    m_point = pointDetails(*m_snapshot->png, m_snapshot->width, m_snapshot->height, r,
-                           m_query.combined, m_filter >= 0);
+    if (m_snapshot->qoi) {
+        m_point = qoiDetails(r);
+        neighborhood(m_point, imageInfo()["channels"].toStringList(), m_snapshot->width,
+                     m_snapshot->height, r);
+    } else {
+        m_point = pointDetails(*m_snapshot->png, m_snapshot->width, m_snapshot->height, r,
+                               m_query.combined, m_filter >= 0);
+    }
     if (!m_query.step)
         m_point["error"] = "Viewport exceeds 4 million samples · zoom in or reduce window size";
     m_point["pinned"] = m_pinned;
@@ -853,15 +877,25 @@ void Controller::acceptPng(PngReply reply)
         m_alternatives.clear();
         if (!r.fragments.empty()) {
             auto bit = r.fragments.front().begin;
-            auto hit = std::ranges::find_if(m_snapshot->nodes, [&](auto &n) {
-                return n.kind == Kind::Packet && n.bits.contains(bit);
-            });
-            if (hit == m_snapshot->nodes.end())
-                hit = std::ranges::find_if(m_snapshot->nodes, [&](auto &n) {
-                    return n.label == "IDAT" && n.bits.contains(bit);
+            if (r.qoi) {
+                auto pixels = r.qoi->packet.pixels;
+                auto bits = m_snapshot->qoi->channels * 8;
+                m_output.fragments({ { pixels.begin * bits, pixels.end * bits } });
+                auto hit = std::ranges::lower_bound(m_wire, bit, { },
+                                                    [](const Entry &e) { return e.range.begin; });
+                if (hit != m_wire.end() && hit->range.begin == bit)
+                    m_selected = hit->node;
+            } else {
+                auto hit = std::ranges::find_if(m_snapshot->nodes, [&](auto &n) {
+                    return n.kind == Kind::Packet && n.bits.contains(bit);
                 });
-            if (hit != m_snapshot->nodes.end())
-                m_selected = &*hit;
+                if (hit == m_snapshot->nodes.end())
+                    hit = std::ranges::find_if(m_snapshot->nodes, [&](auto &n) {
+                        return n.label == "IDAT" && n.bits.contains(bit);
+                    });
+                if (hit != m_snapshot->nodes.end())
+                    m_selected = &*hit;
+            }
             m_input.fragments(r.fragments);
             emit scroll(m_input.reveal(bit / 8), r.isMarker ? -1 : m_output.reveal(r.raster));
         } else

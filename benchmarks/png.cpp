@@ -23,16 +23,17 @@ bool awaitSignal(QObject &object, const char *signal)
     return timeout.isActive();
 }
 } // namespace
-int benchmarkPng(Controller &controller, QQuickWindow &window, const QString &path)
+int benchmarkImage(Controller &controller, QQuickWindow &window, const QString &path)
 {
     controller.open(QUrl::fromLocalFile(path));
     while (controller.busy())
         if (!awaitSignal(controller, SIGNAL(changed())))
             return 2;
-    if (controller.png().isEmpty())
+    if (controller.imageInfo().isEmpty())
         return 3;
-    auto x = controller.png()["width"].toUInt() - 1;
-    auto y = controller.png()["height"].toUInt() - 1;
+    auto qoi = controller.imageInfo()["qoi"].toBool();
+    auto x = controller.imageInfo()["width"].toUInt() - 1;
+    auto y = controller.imageInfo()["height"].toUInt() - 1;
     // Allow the initial viewport request to settle before simulating a click.
     QEventLoop warm;
     QTimer::singleShot(200, &warm, &QEventLoop::quit);
@@ -50,7 +51,7 @@ int benchmarkPng(Controller &controller, QQuickWindow &window, const QString &pa
     controller.cancel();
     {
         Worker worker;
-        Job job{ 1, path.toStdString(), Format::Png };
+        Job job{ 1, path.toStdString(), qoi ? Format::Qoi : Format::Png };
         job.limits.metadata = 2048;
         worker.open(job);
         auto wait = [&] {
@@ -66,12 +67,13 @@ int benchmarkPng(Controller &controller, QQuickWindow &window, const QString &pa
         if (!std::holds_alternative<PageReply>(wait()))
             return 6;
         auto analysis = std::get<Snapshot>(wait());
-        if (!analysis || !analysis->png)
+        if (!analysis || (!analysis->png && !analysis->qoi))
             return 7;
         clock.start();
         worker.png({ 1, 1, 1, { x, y } });
         auto reply = wait();
-        if (!std::holds_alternative<PngReply>(reply) || !std::get<PngReply>(reply).replayed)
+        if (!std::holds_alternative<PngReply>(reply)
+            || (qoi ? !std::get<PngReply>(reply).qoi : !std::get<PngReply>(reply).replayed))
             return 8;
         std::cout << "forced replay " << clock.nsecsElapsed() / 1e6 << " ms\n";
         worker.open(job);

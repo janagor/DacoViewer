@@ -126,14 +126,15 @@ protocol::Writer message;
 extern "C" {
 EMSCRIPTEN_KEEPALIVE unsigned pngQuery(const Byte *bytes, size_t size)
 {
-    if (!current || !current->pngData || size > 128)
+    if (!current || (!current->pngData && !current->qoiData) || size > 128)
         return 0;
     protocol::Reader reader{ std::span(bytes, size) };
     PngQuery q;
     protocol::query(reader, q);
     if (!reader.done())
         return 0;
-    auto reply = explainPng(*current->pngData, q, StopToken{ cancelled });
+    auto reply = current->qoiData ? explainQoi(*current->qoiData, q, StopToken{ cancelled })
+                                  : explainPng(*current->pngData, q, StopToken{ cancelled });
     if (cancelled())
         return 0;
     message.bytes.clear();

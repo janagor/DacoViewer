@@ -138,6 +138,22 @@ void PngSurface::paint(QPainter *painter)
                              dashed ? Qt::DashLine : Qt::SolidLine));
         painter->drawRect(cell);
     };
+    if (o.contains("op")) {
+        int columns = m_view.value("width").toInt();
+        int source = n("source");
+        if (source >= 0)
+            box(source % columns, source / columns, true);
+        if (o.value("op") == "RUN") {
+            // Cover the complete interval even when it wraps to another row.
+            for (int i = 0; i < n("length"); ++i) {
+                int at = n("begin") + i;
+                QRectF cell(pos(at % columns, at / columns), QSizeF(zoom, zoom));
+                painter->fillRect(cell, QColor(53, 203, 164, 90));
+                painter->setPen(QPen(QColor("#76e5c4"), 1));
+                painter->drawRect(cell);
+            }
+        }
+    }
     int mode = m_view.value("predictors").toBool() ? n("filter") : 0,
         dx = n("dx") * std::max(1, 8 / m_view.value("depth", 8).toInt());
     int left = x - dx, above = y - n("dy");
